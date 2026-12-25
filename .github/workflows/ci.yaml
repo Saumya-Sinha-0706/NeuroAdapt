@@ -1,0 +1,45 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and start the stack
+        run: |
+          cp .env.example .env
+          docker compose up --build --wait --wait-timeout 120
+      - name: Check frontend and API
+        run: |
+          set -o pipefail
+          curl --fail --silent --show-error http://127.0.0.1:5173/ | grep -F 'API connected'
+          curl --fail --silent --show-error http://127.0.0.1:8000/health | python -c 'import json, sys; assert json.load(sys.stdin) == {"status": "ok"}'
+      - name: Check PostgreSQL migration
+        run: |
+          docker compose exec -T api alembic current --check-heads
+          docker compose exec -T db sh -c 'psql --set ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT * FROM documents LIMIT 0"'
+      - name: Check S3 and the worker
+        run: |
+          docker compose exec -T api python - <<'PY'
+          from os import environ
+
+          from neuroadapt.storage import s3_client
+          from neuroadapt.worker import job_queue
+
+          s3_client().head_bucket(Bucket=environ["S3_BUCKET"])
+          job = job_queue().enqueue("operator.add", 2, 3)
+          result = job.latest_result(timeout=15)
+          assert result is not None and result.return_value == 5
+          PY
+      - name: Print service logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop services
+        if: always()
+        run: docker compose down
