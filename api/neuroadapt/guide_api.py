@@ -10,9 +10,12 @@ from sqlalchemy.dialects.postgresql import insert
 
 from neuroadapt.chapters import blocks, documents
 from neuroadapt.db import engine
-from neuroadapt.guide import InvalidGuide, build_guide, input_revision
+from neuroadapt.guide import InvalidGuide, build_guide, digest, input_revision
 from neuroadapt.guide_extract import QUOTE, Block, quote_candidates, quote_key
-from neuroadapt.guide_schema import StudyGuide
+from neuroadapt.guide_schema import Schema, StudyGuide
+from neuroadapt.guide_verify import (
+    REVIEW_QUOTE, VERSION as VERIFY_VERSION, Review, ReviewedGuide, quote_source_ids, verify_guide,
+)
 from neuroadapt.pdf import open_pdf
 from neuroadapt.storage import source_bytes
 
@@ -75,10 +78,11 @@ def cached_stage(chapter_id, stage, key, schema, produce, validate):
     return result
 
 
-def read_original_quotes(chapter, rows):
+def read_original_quotes(chapter, rows, candidates_for=quote_candidates, pattern=QUOTE):
     spans = []
     for row in rows:
-        if candidates := quote_candidates(row):
+        candidates = candidates_for(row)
+        if candidates is None or candidates:
             spans.extend((region["page"], row.id, region, candidates) for region in row.regions or [])
     originals = {}
     if not spans:
@@ -95,45 +99,114 @@ def read_original_quotes(chapter, rows):
                         top=min(height, (1 - region["top"]) * height + 1),
                     )
                     verified = originals.setdefault(block_id, {})
-                    for match in QUOTE.finditer(native):
-                        if (key := quote_key(match[0])) in candidates:
+                    for match in pattern.finditer(native):
+                        key = quote_key(match[0])
+                        if candidates is None or key in candidates:
                             verified.setdefault(key, match[0])
     return {block_id: tuple(quotes.values()) for block_id, quotes in originals.items()}
 
 
+class FlagUpdate(Schema):
+    revision: str
+    version: str
+    resolved: bool
+
+
+def check_current(chapter_id, revision):
+    latest, latest_rows = chapter_snapshot(chapter_id)
+    if revision != input_revision(latest, latest_rows):
+        raise HTTPException(409, "The chapter changed. Reload the current draft.")
+
+
+def original_quote_reader(chapter, rows):
+    @cache
+    def originals():
+        return read_original_quotes(chapter, rows)
+
+    def quotes_for(row):
+        return originals().get(row.id, ()) if quote_candidates(row) else ()
+
+    return quotes_for
+
+
+def verification_key(revision):
+    return digest([VERIFY_VERSION, revision])
+
+
+def resolve_stage(revision):
+    return f"review/{verification_key(revision)}"
+
+
+def verify_draft(chapter, guide, rows):
+    quoted_ids = quote_source_ids(guide)
+    originals = read_original_quotes(chapter, [row for row in rows if row.id in quoted_ids],
+                                     lambda _: None, REVIEW_QUOTE)
+    return verify_guide(guide, rows, lambda row: originals.get(row.id, ()))
+
+
+def with_review(chapter, guide, rows):
+    chapter_id = chapter["id"]
+    report = cached_stage(
+        chapter_id, "verify", verification_key(guide.revision), Review,
+        lambda: verify_draft(chapter, guide, rows), lambda _: None,
+    )
+    stage = resolve_stage(guide.revision)
+    with engine().connect() as db:
+        decisions = dict(db.execute(select(cache_table.c.input_hash, cache_table.c.result).where(
+            cache_table.c.document_id == chapter_id, cache_table.c.stage == stage,
+        )).tuples().all())
+    for flag in report.flags:
+        flag.resolved = decisions.get(flag.id, {}).get("resolved", False)
+    report.flags.sort(key=lambda flag: flag.resolved)
+    check_current(chapter_id, guide.revision)
+    return ReviewedGuide(**guide.model_dump(), review=report)
+
+
 @router.get("/chapters/{chapter_id}/guide")
-def get_guide(chapter_id: UUID) -> StudyGuide | None:
+def get_guide(chapter_id: UUID) -> ReviewedGuide | None:
     chapter, rows = chapter_snapshot(chapter_id)
     revision = input_revision(chapter, rows)
     result = read_cache(chapter_id, "guide", revision)
-    return StudyGuide.model_validate(result) if result is not None else None
+    if result is None:
+        return None
+    return with_review(chapter, StudyGuide.model_validate(result), rows)
 
 
 @router.post("/chapters/{chapter_id}/guide")
-def generate_guide(chapter_id: UUID) -> StudyGuide:
+def generate_guide(chapter_id: UUID) -> ReviewedGuide:
     chapter, rows = chapter_snapshot(chapter_id)
     revision = input_revision(chapter, rows)
+    quotes_for = original_quote_reader(chapter, rows)
 
     def cached(stage, key, schema, produce, validate):
         return cached_stage(chapter_id, stage, key, schema, produce, validate)
 
-    @cache
-    def original_quotes():
-        return read_original_quotes(chapter, rows)
-
-    def quotes_for(row):
-        return original_quotes().get(row.id, ()) if quote_candidates(row) else ()
-
-    def check_current(result):
-        latest, latest_rows = chapter_snapshot(chapter_id)
-        if result.revision != input_revision(latest, latest_rows):
-            raise HTTPException(409, "The chapter changed during generation. Generate the guide again.")
-
     try:
-        return cached(
-            "guide", revision, StudyGuide, lambda: build_guide(chapter, rows, revision, cached, quotes_for), check_current,
+        guide = cached(
+            "guide", revision, StudyGuide, lambda: build_guide(chapter, rows, revision, cached, quotes_for),
+            lambda _: check_current(chapter_id, revision),
         )
+        return with_review(chapter, guide, rows)
     except InvalidGuide as exc:
         raise HTTPException(422, str(exc)) from exc
     except ValidationError as exc:
         raise HTTPException(422, "Generation produced invalid study guide data.") from exc
+
+
+@router.patch("/chapters/{chapter_id}/guide/flags/{flag_id}")
+def update_flag(chapter_id: UUID, flag_id: str, update: FlagUpdate) -> FlagUpdate:
+    check_current(chapter_id, update.revision)
+    if update.version != VERIFY_VERSION:
+        raise HTTPException(409, "The checks changed. Reload the current draft.")
+    report = read_cache(chapter_id, "verify", verification_key(update.revision))
+    if report is None or not any(flag["id"] == flag_id for flag in report["flags"]):
+        raise HTTPException(404, "Review flag not found.")
+    with engine().begin() as db:
+        statement = insert(cache_table).values(
+            document_id=chapter_id, stage=resolve_stage(update.revision), input_hash=flag_id,
+            result={"resolved": update.resolved},
+        )
+        db.execute(statement.on_conflict_do_update(
+            index_elements=["document_id", "stage", "input_hash"], set_={"result": statement.excluded.result},
+        ))
+    return update

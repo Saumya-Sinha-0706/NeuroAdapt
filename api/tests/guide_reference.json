@@ -1,0 +1,26 @@
+{
+  "biology": [
+    {"page": 4, "block": "18bc44bb-d5ed-53b5-8c92-dd3071eef0f3", "fact": "The cell is the smallest unit of a living thing.", "keys": ["smallest unit of a living thing"]},
+    {"page": 4, "block": "e9a1557b-9a70-5e65-8826-d8585aa98bc7", "fact": "Individual cells generally cannot be seen unaided, with exceptions.", "keys": ["with few exceptions", "cannot be seen with the naked eye"]},
+    {"page": 4, "block": "e9236975-27a0-5246-9566-9a8f19862b04", "fact": "Common teaching-lab light microscopes magnify up to about 400 times.", "keys": ["up to approximately 400 times"]},
+    {"page": 15, "block": "f644a8c9-45c6-5f84-a594-df5353b40bdc", "fact": "Folds of the inner mitochondrial membrane are called cristae.", "keys": ["inner layer has folds called cristae"]},
+    {"page": 35, "block": "6ffde2ce-7109-5fdb-8ede-e519e9d1ed67", "fact": "Plasmodesmata are junctions between plant cells.", "keys": ["plasmodesmata are junctions between plant cells"]},
+    {"page": 35, "block": "d6d0fbc9-4079-55b3-943a-4abd6a5d67f9", "fact": "Tight junctions form watertight seals between adjacent animal cells.", "keys": ["watertight seal between two adjacent animal cells"]}
+  ],
+  "history": [
+    {"page": 1, "block": "68c621a4-a399-5bc3-ace8-375d2ae7df23", "fact": "Sumerian city-states appeared in Lower Mesopotamia around 3500 BCE.", "keys": ["3500 bce", "appearance of sumerian city-states"]},
+    {"page": 1, "block": "68c621a4-a399-5bc3-ace8-375d2ae7df23", "fact": "The chronology dates the Akkadian Empire to 2334–2100 BCE.", "keys": ["2334", "2100 bce", "akkadian empire"]},
+    {"page": 2, "block": "07b76ae3-e152-5f22-b7b8-594b4a1a1324", "fact": "Towns and villages grew along the Nile around 4000 BCE.", "keys": ["4000 bce", "towns and villages grew along the nile river"]},
+    {"page": 6, "block": "16ea16a6-f14a-5aa1-b567-8f67f8bb1d15", "fact": "People stored water in reservoirs for the dry months.", "keys": ["stored water in reservoirs", "dry months"]},
+    {"page": 9, "block": "f7deeab2-22c3-5f28-965c-71f3517f4ca5", "fact": "Sumerian cuneiform used wedge-shaped marks and is dated to around 3200 BCE.", "keys": ["sumerians developed cuneiform", "wedge shaped marks", "3200 bce"]},
+    {"page": 25, "block": "39698375-2a6d-5ce8-827a-56e57e1485ac", "fact": "Ancient Egyptians developed a 12-month calendar with 365 days.", "keys": ["12-month calendar", "365 days"]}
+  ],
+  "maths": [
+    {"page": 34, "block": "4b2855e2-fec8-523d-bec7-432122fa7ca3", "fact": "A complex number is the sum of a real number and an imaginary number.", "keys": ["the sum of a real number and an imaginary number"]},
+    {"page": 34, "block": "4b2855e2-fec8-523d-bec7-432122fa7ca3", "fact": "In standard form a+bi, a is the real part and bi is the imaginary part.", "keys": ["a+bi", "a is the real part", "bi is the imaginary part"]},
+    {"page": 46, "block": "6cb22416-26eb-5eb7-b118-a22a23219a0d", "fact": "A quadratic in standard form requires a nonzero leading coefficient a.", "keys": ["a≠0"]},
+    {"page": 52, "block": "550e7d44-5b97-5113-a9b0-ca18c683ca27", "fact": "The quadratic formula works for any quadratic equation in standard form.", "keys": ["quadratic formula works on any quadratic equation in standard form"]},
+    {"page": 53, "block": "e33ac395-3261-50d1-a128-347ae68c7c19", "fact": "The quadratic formula is x = (-b ± √(b² - 4ac))/(2a).", "keys": ["x=(-b±√(b²-4ac))/(2a)"]},
+    {"page": 61, "block": "c7c32371-7bff-52ab-9fce-167e3a3dea53", "fact": "Solving radical equations can introduce roots that fail the original equation.", "keys": ["extraneous solutions", "not, in fact, solutions to the equation"]}
+  ]
+}

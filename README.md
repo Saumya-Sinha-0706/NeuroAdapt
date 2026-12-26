@@ -64,6 +64,10 @@ Generation uses saved teacher corrections where available. After a correction, g
 
 The default writer uses extracted source text. To enable assisted rewriting, set `GUIDE_MODEL` and `GUIDE_MODEL_URL` in the local `.env` and recreate the API. Use the full URL of a chat completions endpoint that supports JSON object responses. Set `GUIDE_MODEL_TOKEN` if the endpoint requires a bearer token. The API sends the assigned fact text to the configured endpoint during rewriting. The guide is a draft for teacher review.
 
+**Draft checks** shows how many extracted facts appear in teaching chunks and which draft passages match the cited text. Open a flag to review the affected item alongside its source, then resolve it or reopen it as needed. The queue puts unresolved flags first. Flags and review decisions are saved for the draft revision and check version. Teacher approval is still required.
+
+See the [Step 3 verification checkpoint](api/tests/guide_review_checkpoint.md) for the three-chapter reference sample, planted errors, and replay command.
+
 ## Git and CI
 
 The GitHub Actions workflow builds the stack and checks the frontend, API, migration, bucket, and worker when a branch is pushed or a pull request is opened.

@@ -125,6 +125,20 @@
     if (!guide && !guideBusy) void requestGuide(id, false);
   }
 
+  async function updateGuideFlag(flagId: string, resolved: boolean) {
+    if (!guide) return;
+    const draft = guide;
+    const request = guideRequest;
+    const saved = await api<{ resolved: boolean }>(`/${selectedId}/guide/flags/${flagId}`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ revision: draft.revision, version: draft.review.version, resolved })
+    });
+    if (request === guideRequest) {
+      const flag = draft.review.flags.find((item) => item.id === flagId);
+      if (flag) flag.resolved = saved.resolved;
+    }
+  }
+
   function openGuideSource(id: string) {
     const source = detail?.blocks.find((item) => item.id === id);
     if (!source) return;
@@ -337,7 +351,12 @@
                 <div class="block-list">
                   {#if guideBusy}<p role="status">Preparing study guide…</p>{/if}
                   {#if guideError}<p class="error" role="alert">{guideError}</p>{/if}
-                  {#if guide}<StudyGuide {guide} base={`${base}/${detail.id}`} onSource={openGuideSource} />{/if}
+                  {#if guide}
+                    {#key guide.revision}
+                      <StudyGuide {guide} base={`${base}/${detail.id}`} onSource={openGuideSource}
+                        onReview={updateGuideFlag} />
+                    {/key}
+                  {/if}
                 </div>
               </section>
             {:else}
