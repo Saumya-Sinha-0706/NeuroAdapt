@@ -13,7 +13,7 @@ COPY alembic ./alembic
 COPY neuroadapt ./neuroadapt
 USER neuroadapt
 
-CMD ["uvicorn", "neuroadapt.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "neuroadapt.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
 
 FROM dependencies AS worker
 RUN apt-get update \

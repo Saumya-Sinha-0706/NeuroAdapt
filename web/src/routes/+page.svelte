@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import StudyGuide, { type Guide } from './StudyGuide.svelte';
+  import type { Guide } from './StudyGuide.svelte';
+  import type { Draft, StudentLink } from '../lib/publishing';
+  import GuideEditor from './GuideEditor.svelte';
+  import PublishingActivity from './PublishingActivity.svelte';
   import type { PageProps } from './$types';
 
   type Status = 'queued' | 'parsing' | 'ready' | 'failed';
@@ -66,6 +69,14 @@
   let editError = $state('');
   let activePane = $state<'blocks' | 'guide'>('blocks');
   let guide = $state<Guide | null>(null);
+  let reviewDraft = $state<Draft>();
+  let studentLink = $state<StudentLink>();
+  let publishingRefresh = $state(0);
+  let teacher = $state<string | null>();
+  let username = $state('');
+  let password = $state('');
+  let authError = $state('');
+  let authBusy = $state(false);
   let guideBusy = $state(false);
   let guideError = $state('');
   let guideRequest = 0;
@@ -101,6 +112,8 @@
     activePane = 'blocks';
     guideRequest++;
     guide = null;
+    reviewDraft = undefined;
+    studentLink = undefined;
     guideError = '';
     guideBusy = false;
     await loadDetail(id);
@@ -112,7 +125,11 @@
     guideError = '';
     try {
       const result = await api<Guide | null>(`/${id}/guide`, { method: generate ? 'POST' : 'GET' });
-      if (request === guideRequest) guide = result;
+      const editor = result ? await api<Draft>(`/${id}/editor`) : undefined;
+      if (request === guideRequest) {
+        guide = result;
+        reviewDraft = editor;
+      }
     } catch (error) {
       if (request === guideRequest) guideError = (error as Error).message;
     } finally {
@@ -164,10 +181,51 @@
     }
   }
 
+  async function auth(method: 'GET' | 'POST' | 'DELETE') {
+    authError = '';
+    authBusy = true;
+    try {
+      const options: RequestInit = { method };
+      if (method === 'POST') {
+        options.headers = { 'content-type': 'application/json' };
+        options.body = JSON.stringify({ username, password });
+      }
+      const response = await fetch('/api/teacher/session', options);
+      if (method === 'GET' && response.status === 401) {
+        teacher = null;
+        return;
+      }
+      if (!response.ok) {
+        const failure = await response.json().catch(() => null);
+        throw new Error(typeof failure?.detail === 'string' ? failure.detail : 'The sign-in service is unavailable.');
+      }
+      if (method === 'DELETE') {
+        guideRequest++;
+        teacher = null;
+        detail = undefined;
+        selectedId = '';
+        chapters = [];
+        guide = null;
+        reviewDraft = undefined;
+        studentLink = undefined;
+      } else {
+        teacher = (await response.json()).username;
+        password = '';
+        loading = true;
+        await refresh();
+      }
+    } catch (error) {
+      if (teacher === undefined) teacher = null;
+      authError = (error as Error).message;
+    } finally {
+      authBusy = false;
+    }
+  }
+
   onMount(() => {
-    void refresh();
+    void auth('GET');
     const timer = setInterval(() => {
-      if (libraryError || chapters.some((item) => item.status === 'queued' || item.status === 'parsing')) {
+      if (teacher && (libraryError || chapters.some((item) => item.status === 'queued' || item.status === 'parsing'))) {
         void refresh();
       }
     }, 3500);
@@ -263,6 +321,7 @@
           guideRequest++;
           guideBusy = false;
           guide = null;
+          reviewDraft = undefined;
           guideError = '';
           if (activePane === 'guide') void requestGuide(chapterId, false);
         }
@@ -289,11 +348,26 @@
 </header>
 
 <main>
+  {#if teacher === undefined}
+    <p role="status">Checking sign-in…</p>
+  {:else if !teacher}
+    <h1>Teacher sign-in</h1>
+    <form class="upload sign-in" onsubmit={(event) => { event.preventDefault(); void auth('POST'); }}>
+      <label>Username<input bind:value={username} autocomplete="username" maxlength="120" required /></label>
+      <label>Password<input type="password" bind:value={password} autocomplete="current-password" maxlength="256" required /></label>
+      <button type="submit" class="primary" disabled={authBusy}>Sign in</button>
+    </form>
+    {#if authError}<p class="error" role="alert">{authError}</p>{/if}
+  {:else}
   <div class="heading">
     <h1>Chapter library</h1>
-    <button class="primary" onclick={() => { showUpload = !showUpload; uploadError = ''; }}
+    <div class="session">
+      <button disabled={authBusy} onclick={() => auth('DELETE')}>Sign out</button>
+      <button class="primary" onclick={() => { showUpload = !showUpload; uploadError = ''; }}
       aria-expanded={showUpload} aria-controls="upload-form">{showUpload ? 'Close upload' : 'Upload chapter'}</button>
+    </div>
   </div>
+  {#if authError}<p class="error" role="alert">{authError}</p>{/if}
 
   {#if showUpload}
     <form class="upload" id="upload-form" onsubmit={upload} aria-label="Upload chapter">
@@ -351,10 +425,16 @@
                 <div class="block-list">
                   {#if guideBusy}<p role="status">Preparing study guide…</p>{/if}
                   {#if guideError}<p class="error" role="alert">{guideError}</p>{/if}
-                  {#if guide}
+                  {#key detail.id}
+                    <PublishingActivity base={`${base}/${detail.id}`} bind:studentLink refreshKey={publishingRefresh} />
+                  {/key}
+                  {#if guide && reviewDraft}
                     {#key guide.revision}
-                      <StudyGuide {guide} base={`${base}/${detail.id}`} onSource={openGuideSource}
-                        onReview={updateGuideFlag} />
+                      <GuideEditor {guide} draft={reviewDraft} base={`${base}/${detail.id}`} sourceId={blockId}
+                        visualSources={detail.blocks.filter((entry) => entry.has_crop)}
+                        onChange={(next) => { reviewDraft = next; }} onSource={openGuideSource}
+                        onReview={updateGuideFlag}
+                        onPublished={async (link) => { studentLink = link; publishingRefresh++; }} />
                     {/key}
                   {/if}
                 </div>
@@ -476,9 +556,12 @@
       {/if}
     </section>
   </div>
+  {/if}
 </main>
 
 <style>
+  .session { display: flex; gap: .5rem; }
+  .sign-in { max-width: 42rem; }
   :global(*) { box-sizing: border-box; }
   :global(body) { margin: 0; color: #152824; background: #f3f6f4; font-family: system-ui, sans-serif; }
   .topbar { display: flex; justify-content: space-between; align-items: center; padding: .9rem clamp(1rem, 3vw, 3rem); background: #142c27; color: #fff; }

@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 documents = table(
     "documents",
-    column("id", Uuid()), column("title", String()), column("object_key", String()),
+    column("id", Uuid()), column("teacher_id", Uuid()), column("title", String()), column("object_key", String()),
     column("subject", String()), column("status", String()), column("error", String()),
     column("attempt", Integer()), column("page_count", Integer()), column("source_etag", String()),
     column("created_at", DateTime(timezone=True)), column("updated_at", DateTime(timezone=True)),
@@ -64,17 +64,20 @@ def enqueue(chapter_id: UUID, attempt: int):
         fail_attempt(chapter_id, attempt, "The parsing queue was unavailable. Select Retry parsing.", status="queued")
 
 
-def register_chapter(title: str, subject: str, key: str, etag: str | None):
+def register_chapter(title: str, subject: str, key: str, etag: str | None, teacher_id: UUID):
     chapter_id = uuid4()
     with engine().begin() as db:
         created = db.execute(insert(documents).values(
-            id=chapter_id, title=title, subject=subject, object_key=key,
+            id=chapter_id, teacher_id=teacher_id, title=title, subject=subject, object_key=key,
             source_etag=etag, status="queued", attempt=1,
         ).on_conflict_do_nothing(index_elements=[documents.c.object_key]).returning(documents.c.id)).scalar_one_or_none()
         if created is None:
-            return db.execute(
-                select(documents.c.id).where(documents.c.object_key == key)
-            ).scalar_one()
+            existing = db.execute(
+                select(documents.c.id, documents.c.teacher_id).where(documents.c.object_key == key)
+            ).one()
+            if existing.teacher_id != teacher_id:
+                raise ValueError("This source is already registered. Check its chapter ownership.")
+            return existing.id
     enqueue(chapter_id, 1)
     return chapter_id
 

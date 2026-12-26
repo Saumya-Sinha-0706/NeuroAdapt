@@ -22,7 +22,7 @@ The `migrate` service applies the Alembic migration before starting the API and 
 
 - Open [NeuroAdapt](http://127.0.0.1:5173/) and look for **API connected**.
 - Check [API health](http://127.0.0.1:8000/health) for `{"status":"ok"}`.
-- Confirm the migration is at head with `docker compose exec api alembic current --check-heads`. It should report `0003_guide_cache (head)`.
+- Confirm the migration is at head with `docker compose exec api alembic current --check-heads`. It should report `0004_teacher_publishing (head)`.
 - Inspect service status with `docker compose ps -a`. The migration service should show `Exited (0)`.
 
 Use `docker compose logs web api migrate worker storage` to diagnose startup failures. Use `docker compose down` to stop the project and retain local data in the named volumes. Run the same startup command after code or dependency changes.
@@ -41,11 +41,11 @@ Use these same editions and chapters for development and evaluation. Keep the so
 
 Store working PDFs and extracted figures in the private bucket named in `S3_BUCKET`. Use stable chapter prefixes `biology/cell-structure/`, `history/early-civilizations/`, and `maths/equations-and-inequalities/`. Keep temporary downloads under the ignored `private/` directory. For the LibreTexts sources use a text-based chapter export, including the linked sections.
 
-After the three PDFs are in the bucket, run `docker compose exec api python -m neuroadapt.import_corpus` to register and queue them. Rerunning the command reuses the existing chapter records. The worker downloads the Docling models on first use and caches them in the `docling_models` volume.
+After creating a teacher and putting the three PDFs in the bucket, run `docker compose exec api python -m neuroadapt.import_corpus --teacher teacher-name` to register and queue them for that teacher. Rerunning the command for the same owner reuses the chapter records. The worker downloads the Docling models on first use and caches them in the `docling_models` volume.
 
 The CPU worker detects equations and keeps a crop of the typeset source with each equation block. Set `DOCLING_FORMULA_ENRICHMENT=true` in `.env` and recreate the worker to enable Docling's longer-running LaTeX transcription for new jobs.
 
-Teachers can upload text-based chapter PDFs up to 50 MiB and 250 pages. Open a ready chapter, select an extracted block, and compare it against the highlight on the original page. Use **Correct text** to save an override while retaining the extraction and its source location. The local viewer is bound to loopback. Put both the web and API behind authenticated access before deploying the viewer to a shared network.
+Teachers can upload text-based chapter PDFs up to 50 MiB and 250 pages. Open a ready chapter, select an extracted block, and compare it against the highlight on the original page. Use **Correct text** to save an override while retaining the extraction and its source location. The local viewer is bound to loopback. Use HTTPS for a shared deployment and route browser requests through the web service.
 
 To upload the biology chapter after saving it as `private\cell-structure.pdf`, run the following from the repository root. Change the source path and object key for the other chapters.
 
@@ -67,6 +67,31 @@ The default writer uses extracted source text. To enable assisted rewriting, set
 **Draft checks** shows how many extracted facts appear in teaching chunks and which draft passages match the cited text. Open a flag to review the affected item alongside its source, then resolve it or reopen it as needed. The queue puts unresolved flags first. Flags and review decisions are saved for the draft revision and check version. Teacher approval is still required.
 
 See the [Step 3 verification checkpoint](api/tests/guide_review_checkpoint.md) for the three-chapter reference sample, planted errors, and replay command.
+
+## Teacher review and publishing
+
+Provision each teacher from the API container. The password prompt accepts 12 to 256 characters. Uploads and new corpus imports belong to the teacher who owns them. Chapters created before the publishing migration need an explicit owner.
+
+```powershell
+docker compose exec api python -m neuroadapt.teacher create teacher-name
+docker compose exec api python -m neuroadapt.teacher unowned
+docker compose exec api python -m neuroadapt.teacher assign teacher-name <chapter-id>
+```
+
+Sign in, open **Study guide**, then open **Review flagged item** to see the draft item and its PDF passage side by side. Save any changes, approve the item, and resolve the flag after review. The editor also accepts teacher-written questions with an answer and a citation to the selected passage. Saving a changed item sends it back to review. Correcting an extracted block starts a fresh guide draft based on the updated extraction, so previous draft edits and approvals need to be entered again.
+
+FastAPI requires approval of every guide item before publishing. Draft flags highlight passages for teacher review. **Publish approved guide** creates a numbered version and a student link. Later draft edits and newer versions leave existing links on their original version. Use **Published versions and student reports** to create more links, revoke links, and resolve reports. Copy a new link when it is issued. The database keeps a token hash for lookup.
+
+Students can open an active link without an account, view cited passages and approved crops, and report a problem with the guide or a specific item. Revoking a link removes access to its guide, source images, and reporting endpoint. Keep the version's original PDF and extracted crops in the private bucket. Configure shared deployments to keep student link paths out of access logs.
+
+Run the publishing checkpoint against the saved Step 3 chapter exports from the repository root, with the API dependencies installed.
+
+```powershell
+$env:PYTHONPATH = 'api'
+python api/tests/check_publishing.py private/generation-check
+```
+
+The checkpoint uses an isolated SQLite database and reads the three saved chapter PDFs through a test storage adapter. It exercises the FastAPI routes over HTTP without changing the Compose data.
 
 ## Git and CI
 

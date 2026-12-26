@@ -18,6 +18,7 @@ from neuroadapt.guide_verify import (
 )
 from neuroadapt.pdf import open_pdf
 from neuroadapt.storage import source_bytes
+from neuroadapt.teacher import Teacher, owned_chapter
 
 router = APIRouter()
 cache_table = table(
@@ -26,7 +27,7 @@ cache_table = table(
 )
 
 
-def chapter_snapshot(chapter_id):
+def chapter_snapshot(chapter_id, db):
     # One statement snapshots metadata and block corrections together.
     statement = select(
         documents.c.id, documents.c.title, documents.c.subject, documents.c.status,
@@ -36,8 +37,7 @@ def chapter_snapshot(chapter_id):
     ).select_from(documents.outerjoin(blocks, documents.c.id == blocks.c.document_id)).where(
         documents.c.id == chapter_id
     ).order_by(blocks.c.reading_order)
-    with engine().connect() as db:
-        result = db.execute(statement).mappings().all()
+    result = db.execute(statement).mappings().all()
     if not result:
         raise HTTPException(404, "Chapter not found.")
     if result[0]["status"] != "ready":
@@ -112,8 +112,11 @@ class FlagUpdate(Schema):
     resolved: bool
 
 
-def check_current(chapter_id, revision):
-    latest, latest_rows = chapter_snapshot(chapter_id)
+def check_current(chapter_id, revision, db=None):
+    if db is None:
+        with engine().connect() as connection:
+            return check_current(chapter_id, revision, connection)
+    latest, latest_rows = chapter_snapshot(chapter_id, db)
     if revision != input_revision(latest, latest_rows):
         raise HTTPException(409, "The chapter changed. Reload the current draft.")
 
@@ -163,8 +166,10 @@ def with_review(chapter, guide, rows):
 
 
 @router.get("/chapters/{chapter_id}/guide")
-def get_guide(chapter_id: UUID) -> ReviewedGuide | None:
-    chapter, rows = chapter_snapshot(chapter_id)
+def get_guide(chapter_id: UUID, teacher: Teacher) -> ReviewedGuide | None:
+    with engine().connect() as db:
+        owned_chapter(db, chapter_id, teacher["id"])
+        chapter, rows = chapter_snapshot(chapter_id, db)
     revision = input_revision(chapter, rows)
     result = read_cache(chapter_id, "guide", revision)
     if result is None:
@@ -173,8 +178,10 @@ def get_guide(chapter_id: UUID) -> ReviewedGuide | None:
 
 
 @router.post("/chapters/{chapter_id}/guide")
-def generate_guide(chapter_id: UUID) -> ReviewedGuide:
-    chapter, rows = chapter_snapshot(chapter_id)
+def generate_guide(chapter_id: UUID, teacher: Teacher) -> ReviewedGuide:
+    with engine().connect() as db:
+        owned_chapter(db, chapter_id, teacher["id"])
+        chapter, rows = chapter_snapshot(chapter_id, db)
     revision = input_revision(chapter, rows)
     quotes_for = original_quote_reader(chapter, rows)
 
@@ -194,14 +201,15 @@ def generate_guide(chapter_id: UUID) -> ReviewedGuide:
 
 
 @router.patch("/chapters/{chapter_id}/guide/flags/{flag_id}")
-def update_flag(chapter_id: UUID, flag_id: str, update: FlagUpdate) -> FlagUpdate:
-    check_current(chapter_id, update.revision)
-    if update.version != VERIFY_VERSION:
-        raise HTTPException(409, "The checks changed. Reload the current draft.")
-    report = read_cache(chapter_id, "verify", verification_key(update.revision))
-    if report is None or not any(flag["id"] == flag_id for flag in report["flags"]):
-        raise HTTPException(404, "Review flag not found.")
+def update_flag(chapter_id: UUID, flag_id: str, update: FlagUpdate, teacher: Teacher) -> FlagUpdate:
     with engine().begin() as db:
+        owned_chapter(db, chapter_id, teacher["id"], lock=True)
+        check_current(chapter_id, update.revision, db)
+        if update.version != VERIFY_VERSION:
+            raise HTTPException(409, "The checks changed. Reload the current draft.")
+        report = db.execute(select_cache(chapter_id, "verify", verification_key(update.revision))).scalar_one_or_none()
+        if report is None or not any(flag["id"] == flag_id for flag in report["flags"]):
+            raise HTTPException(404, "Review flag not found.")
         statement = insert(cache_table).values(
             document_id=chapter_id, stage=resolve_stage(update.revision), input_hash=flag_id,
             result={"resolved": update.resolved},
