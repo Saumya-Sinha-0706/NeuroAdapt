@@ -1,7 +1,9 @@
 x-backend: &backend
-  build: ./api
+  build:
+    context: ./api
+    target: backend
   image: neuroadapt-backend:local
-  environment:
+  environment: &backend_environment
     POSTGRES_HOST: db
     POSTGRES_DB: ${POSTGRES_DB:?Copy .env.example to .env}
     POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
@@ -75,6 +77,8 @@ services:
         condition: service_completed_successfully
       storage:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
       test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
       interval: 3s
@@ -83,7 +87,15 @@ services:
 
   worker:
     <<: *backend
-    command: [python, -m, neuroadapt.worker]
+    image: neuroadapt-worker:local
+    build:
+      context: ./api
+      target: worker
+    environment:
+      <<: *backend_environment
+      DOCLING_FORMULA_ENRICHMENT: ${DOCLING_FORMULA_ENRICHMENT:-false}
+    volumes:
+      - docling_models:/home/neuroadapt/.cache
     networks:
       - default
       - objects
@@ -101,6 +113,7 @@ services:
       API_BASE_URL: http://api:8000
       HOST: 0.0.0.0
       ORIGIN: http://127.0.0.1:${WEB_PORT:-5173}
+      BODY_SIZE_LIMIT: '52428800'
     ports:
       - '127.0.0.1:${WEB_PORT:-5173}:3000'
     depends_on:
@@ -116,6 +129,7 @@ volumes:
   postgres_data:
   redis_data:
   s3_data:
+  docling_models:
 
 networks:
   objects:

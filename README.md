@@ -22,7 +22,7 @@ The `migrate` service applies the Alembic migration before starting the API and 
 
 - Open [NeuroAdapt](http://127.0.0.1:5173/) and look for **API connected**.
 - Check [API health](http://127.0.0.1:8000/health) for `{"status":"ok"}`.
-- Confirm the migration is at head with `docker compose exec api alembic current --check-heads`. It should report `0001_documents (head)`.
+- Confirm the migration is at head with `docker compose exec api alembic current --check-heads`. It should report `0002_chapters (head)`.
 - Inspect service status with `docker compose ps -a`. The migration service should show `Exited (0)`.
 
 Use `docker compose logs web api migrate worker storage` to diagnose startup failures. Use `docker compose down` to stop the project and retain local data in the named volumes. Run the same startup command after code or dependency changes.
@@ -40,6 +40,12 @@ Use these same editions and chapters for development and evaluation. Keep the so
 | Maths | [Chapter 2, Equations and Inequalities](https://math.libretexts.org/Courses/Mission_College/Math_001%3A_College_Algebra_%28Kravets%29/02%3A_Equations_and_Inequalities), OpenStax *College Algebra* as adapted in the Mission College LibreTexts edition (2024 revision) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Worked equations in §2.5 with exponents, radicals, and fractions. |
 
 Store working PDFs and extracted figures in the private bucket named in `S3_BUCKET`. Use stable chapter prefixes `biology/cell-structure/`, `history/early-civilizations/`, and `maths/equations-and-inequalities/`. Keep temporary downloads under the ignored `private/` directory. For the LibreTexts sources use a text-based chapter export, including the linked sections.
+
+After the three PDFs are in the bucket, run `docker compose exec api python -m neuroadapt.import_corpus` to register and queue them. Rerunning the command reuses the existing chapter records. The worker downloads the Docling models on first use and caches them in the `docling_models` volume.
+
+The CPU worker detects equations and keeps a crop of the typeset source with each equation block. Set `DOCLING_FORMULA_ENRICHMENT=true` in `.env` and recreate the worker to enable Docling's longer-running LaTeX transcription for new jobs.
+
+Teachers can upload text-based chapter PDFs up to 50 MiB and 250 pages. Open a ready chapter, select an extracted block, and compare it against the highlight on the original page. Use **Correct text** to save an override while retaining the extraction and its source location. The local viewer is bound to loopback. Put both the web and API behind authenticated access before deploying the viewer to a shared network.
 
 To upload the biology chapter after saving it as `private\cell-structure.pdf`, run the following from the repository root. Change the source path and object key for the other chapters.
 

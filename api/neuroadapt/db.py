@@ -1,6 +1,9 @@
 from os import environ
 
-from sqlalchemy import URL
+from functools import cache
+
+from sqlalchemy import URL, create_engine
+from sqlalchemy.pool import NullPool
 
 
 def database_url() -> URL:
@@ -12,3 +15,8 @@ def database_url() -> URL:
         port=int(environ.get("POSTGRES_PORT", "5432")),
         database=environ["POSTGRES_DB"],
     )
+
+
+@cache
+def engine():
+    return create_engine(database_url(), poolclass=NullPool)
