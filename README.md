@@ -22,7 +22,7 @@ The `migrate` service applies the Alembic migration before starting the API and 
 
 - Open [NeuroAdapt](http://127.0.0.1:5173/) and look for **API connected**.
 - Check [API health](http://127.0.0.1:8000/health) for `{"status":"ok"}`.
-- Confirm the migration is at head with `docker compose exec api alembic current --check-heads`. It should report `0002_chapters (head)`.
+- Confirm the migration is at head with `docker compose exec api alembic current --check-heads`. It should report `0003_guide_cache (head)`.
 - Inspect service status with `docker compose ps -a`. The migration service should show `Exited (0)`.
 
 Use `docker compose logs web api migrate worker storage` to diagnose startup failures. Use `docker compose down` to stop the project and retain local data in the named volumes. Run the same startup command after code or dependency changes.
@@ -55,6 +55,14 @@ docker compose run --rm --no-deps --volume "${chapter}:/tmp/chapter.pdf:ro" api 
 ```
 
 For deployment, provision a private AWS S3 bucket with Block Public Access enabled. Set `S3_BUCKET` and `AWS_DEFAULT_REGION`, omit `S3_ENDPOINT_URL`, and give the API and worker access through their AWS IAM roles. Use environment-specific PostgreSQL and Redis settings. The sample credentials are for local Compose use.
+
+## Study guides
+
+Open a ready chapter, choose **Study guide**, and select **Generate draft**. Open any page citation to see the supporting block highlighted in the PDF. Expand key terms to see definitions and examples in context. Formula and figure crops come from the chapter itself.
+
+Generation uses saved teacher corrections where available. After a correction, generate a new draft to see the changes. Successful extraction, planning, and writing stages are cached by their inputs, so a retry can reuse completed work. The guide record includes its input revision and generation version.
+
+The default writer uses extracted source text. To enable assisted rewriting, set `GUIDE_MODEL` and `GUIDE_MODEL_URL` in the local `.env` and recreate the API. Use the full URL of a chat completions endpoint that supports JSON object responses. Set `GUIDE_MODEL_TOKEN` if the endpoint requires a bearer token. The API sends the assigned fact text to the configured endpoint during rewriting. The guide is a draft for teacher review.
 
 ## Git and CI
 

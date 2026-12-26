@@ -67,6 +67,11 @@ services:
 
   api:
     <<: *backend
+    environment:
+      <<: *backend_environment
+      GUIDE_MODEL: ${GUIDE_MODEL:-}
+      GUIDE_MODEL_URL: ${GUIDE_MODEL_URL:-}
+      GUIDE_MODEL_TOKEN: ${GUIDE_MODEL_TOKEN:-}
     networks:
       - default
       - objects

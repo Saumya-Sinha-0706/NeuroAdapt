@@ -12,10 +12,12 @@ from starlette.concurrency import run_in_threadpool
 
 from neuroadapt.chapters import blocks, chapter_fields, documents, reconcile_attempt, register_chapter, retry_chapter
 from neuroadapt.db import engine
+from neuroadapt.guide_api import router as guide_router
 from neuroadapt.pdf import MAX_PDF_BYTES, InvalidPDF, open_pdf, page_image, png_bytes
 from neuroadapt.storage import get_object, put_object, source_bytes
 
 app = FastAPI(title="NeuroAdapt API")
+app.include_router(guide_router)
 Subject = Literal["biology", "history", "maths", "other"]
 
 

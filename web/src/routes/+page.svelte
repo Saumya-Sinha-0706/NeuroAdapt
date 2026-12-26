@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import StudyGuide, { type Guide } from './StudyGuide.svelte';
   import type { PageProps } from './$types';
 
   type Status = 'queued' | 'parsing' | 'ready' | 'failed';
@@ -63,6 +64,11 @@
   let uploadError = $state('');
   let detailError = $state('');
   let editError = $state('');
+  let activePane = $state<'blocks' | 'guide'>('blocks');
+  let guide = $state<Guide | null>(null);
+  let guideBusy = $state(false);
+  let guideError = $state('');
+  let guideRequest = 0;
 
   async function api<T>(path = '', options?: RequestInit): Promise<T> {
     const response = await fetch(base + path, options);
@@ -92,7 +98,40 @@
     filter = 'all';
     editing = false;
     imageFailed = false;
+    activePane = 'blocks';
+    guideRequest++;
+    guide = null;
+    guideError = '';
+    guideBusy = false;
     await loadDetail(id);
+  }
+
+  async function requestGuide(id: string, generate: boolean) {
+    const request = ++guideRequest;
+    guideBusy = true;
+    guideError = '';
+    try {
+      const result = await api<Guide | null>(`/${id}/guide`, { method: generate ? 'POST' : 'GET' });
+      if (request === guideRequest) guide = result;
+    } catch (error) {
+      if (request === guideRequest) guideError = (error as Error).message;
+    } finally {
+      if (request === guideRequest) guideBusy = false;
+    }
+  }
+
+  function showGuide(id: string) {
+    activePane = 'guide';
+    if (!guide && !guideBusy) void requestGuide(id, false);
+  }
+
+  function openGuideSource(id: string) {
+    const source = detail?.blocks.find((item) => item.id === id);
+    if (!source) return;
+    selectBlock(source);
+    if (matchMedia('(max-width: 700px)').matches) {
+      sourceViewport?.scrollIntoView({ block: 'start' });
+    }
   }
 
   async function refresh() {
@@ -206,6 +245,13 @@
         }
       );
       if (chapterId === selectedId) {
+        if (saved.corrected_text !== item.corrected_text) {
+          guideRequest++;
+          guideBusy = false;
+          guide = null;
+          guideError = '';
+          if (activePane === 'guide') void requestGuide(chapterId, false);
+        }
         item.corrected_text = saved.corrected_text;
         if (item.id === blockId) editing = false;
       }
@@ -274,7 +320,27 @@
         </div>
 
         {#if detail.status === 'ready' && detail.page_count}
+          <nav class="chapter-views" aria-label="Chapter views">
+            <button aria-pressed={activePane === 'blocks'} onclick={() => { activePane = 'blocks'; }}>Extracted blocks</button>
+            <button aria-pressed={activePane === 'guide'} onclick={() => detail && showGuide(detail.id)}>Study guide</button>
+          </nav>
           <div class="viewer">
+            {#if activePane === 'guide'}
+              <section class="panel extraction">
+                <div class="pane-header">
+                  <h3>Study guide draft</h3>
+                  {#if !guide}
+                    <button class="primary" disabled={guideBusy}
+                      onclick={() => detail && requestGuide(detail.id, true)}>Generate draft</button>
+                  {/if}
+                </div>
+                <div class="block-list">
+                  {#if guideBusy}<p role="status">Preparing study guide…</p>{/if}
+                  {#if guideError}<p class="error" role="alert">{guideError}</p>{/if}
+                  {#if guide}<StudyGuide {guide} base={`${base}/${detail.id}`} onSource={openGuideSource} />{/if}
+                </div>
+              </section>
+            {:else}
             <section class="panel extraction">
               <div class="pane-header">
                 <h3>Extracted blocks</h3>
@@ -337,6 +403,7 @@
                 {/each}
               </div>
             </section>
+            {/if}
 
             <section class="panel source">
               <div class="pane-header">
@@ -440,6 +507,8 @@
   .status.failed { color: #832d22; background: #fae5e1; }
   .chapter-header { padding: .2rem .1rem .8rem; }
   .chapter-header h2 { overflow-wrap: anywhere; }
+  .chapter-views { display: flex; gap: .45rem; margin-bottom: .65rem; }
+  .chapter-views button[aria-pressed="true"] { background: #e1eee5; border-color: #418368; }
   .viewer { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); gap: .9rem; }
   .pane-header { min-height: 3.25rem; padding: .65rem .85rem; border-bottom: 1px solid #e0e8e3; }
   .pane-header select { font-size: .79rem; padding: .3rem; }

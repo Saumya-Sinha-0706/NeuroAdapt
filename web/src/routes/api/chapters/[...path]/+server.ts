@@ -2,15 +2,15 @@ import { env } from 'node:process';
 import type { RequestHandler } from './$types';
 
 const id = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
-const readable = new RegExp(`^${id}(?:/source|/pages/[1-9][0-9]*|/blocks/${id}/crop)?$`, 'i');
-const retry = new RegExp(`^${id}/retry$`, 'i');
+const readable = new RegExp(`^${id}(?:/guide|/source|/pages/[1-9][0-9]*|/blocks/${id}/crop)?$`, 'i');
+const chapterAction = new RegExp(`^${id}/(?:retry|guide)$`, 'i');
 const correction = new RegExp(`^${id}/blocks/${id}$`, 'i');
 
 const forward: RequestHandler = async ({ fetch, params, request, url }) => {
   const path = params.path ?? '';
   const method = request.method;
   const allowed = (method === 'GET' && (!path || readable.test(path))) ||
-    (method === 'POST' && (!path || retry.test(path))) ||
+    (method === 'POST' && (!path || chapterAction.test(path))) ||
     (method === 'PATCH' && correction.test(path));
   if (!allowed) return Response.json({ detail: 'Chapter route not found.' }, { status: 404 });
   if (method !== 'GET' && request.headers.get('origin') !== url.origin) {
