@@ -93,6 +93,14 @@ python api/tests/check_publishing.py private/generation-check
 
 The checkpoint uses an isolated SQLite database and reads the three saved chapter PDFs through a test storage adapter. It exercises the FastAPI routes over HTTP without changing the Compose data.
 
+## Accessible student reader
+
+Open a published student link to start with **Big idea** and **Key terms**. Use **Guide contents** to jump to a section. **Reading settings** saves font, text size, spacing, background color, and the amount of text in the current browser. The one-section view uses the same approved guide as the full view.
+
+Use **Read this section aloud** to hear the section, including approved image descriptions and captions. The reader keeps the section text available if speech is unavailable. When reviewing a visual, add the labels, values, or equation steps students need to understand it in the caption.
+
+**Step 5 checkpoint complete.** Biology, history, and maths passed keyboard-only study sessions, emulated touch navigation, preference reload, and reflow at 400% Chrome zoom. The Android study session confirmed that all five settings survived a reload. TalkBack announced the Key terms heading, the revealed practice answer, and the read-aloud pause status.
+
 ## Git and CI
 
 The GitHub Actions workflow builds the stack and checks the frontend, API, migration, bucket, and worker when a branch is pushed or a pull request is opened.

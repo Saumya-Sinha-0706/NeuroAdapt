@@ -106,8 +106,12 @@
         <input bind:value={heading} maxlength="200" disabled={busy} />
       </label>
       <label>{item.kind === 'question' ? 'Answer or explanation (optional)' : item.kind === 'visual' ? 'Caption' : 'Content'}
-        <textarea bind:value={body} rows="7" maxlength="50000" disabled={busy}></textarea>
+          <textarea bind:value={body} rows="7" maxlength="50000" disabled={busy}
+            aria-describedby={item.kind === 'visual' ? 'visual-caption-help' : undefined}></textarea>
       </label>
+        {#if item.kind === 'visual'}
+          <p class="status" id="visual-caption-help">Include the labels, values, or equation steps students need to understand the image. The reader displays and reads this caption aloud.</p>
+        {/if}
       <div class="actions sources">
         {#each item.block_ids as id, index (id)}
           <button type="button" onclick={() => onSource(id)} aria-pressed={sourceId === id}>View source {index + 1}</button>
