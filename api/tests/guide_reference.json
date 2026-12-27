@@ -20,7 +20,7 @@
     {"page": 34, "block": "4b2855e2-fec8-523d-bec7-432122fa7ca3", "fact": "In standard form a+bi, a is the real part and bi is the imaginary part.", "keys": ["a+bi", "a is the real part", "bi is the imaginary part"]},
     {"page": 46, "block": "6cb22416-26eb-5eb7-b118-a22a23219a0d", "fact": "A quadratic in standard form requires a nonzero leading coefficient a.", "keys": ["a≠0"]},
     {"page": 52, "block": "550e7d44-5b97-5113-a9b0-ca18c683ca27", "fact": "The quadratic formula works for any quadratic equation in standard form.", "keys": ["quadratic formula works on any quadratic equation in standard form"]},
-    {"page": 53, "block": "e33ac395-3261-50d1-a128-347ae68c7c19", "fact": "The quadratic formula is x = (-b ± √(b² - 4ac))/(2a).", "keys": ["x=(-b±√(b²-4ac))/(2a)"]},
+    {"page": 53, "block": "e33ac395-3261-50d1-a128-347ae68c7c19", "fact": "The quadratic formula is x = (-b ± √(b² - 4ac))/(2a).", "keys": ["x=(-b±√(b²-4ac))/(2a)"], "crop_verified": true},
     {"page": 61, "block": "c7c32371-7bff-52ab-9fce-167e3a3dea53", "fact": "Solving radical equations can introduce roots that fail the original equation.", "keys": ["extraneous solutions", "not, in fact, solutions to the equation"]}
   ]
 }

@@ -1,0 +1,17 @@
+{
+  "biology": [
+    {"page": 11, "block": "da95e387-7715-549a-ac23-dfb38c2850f7", "fact": "The figure caption identifies a cell wall, chloroplasts, and a central vacuole in the typical plant cell.", "keys": ["cell wall", "chloroplasts", "central vacuole"]},
+    {"page": 11, "block": "da95e387-7715-549a-ac23-dfb38c2850f7", "fact": "In panel A the lysosome label describes digestion of food and waste materials.", "keys": ["lysosome", "digests food and waste materials"], "crop_verified": true},
+    {"page": 11, "block": "da95e387-7715-549a-ac23-dfb38c2850f7", "fact": "In panel B the central vacuole label describes pressure against the cell wall.", "keys": ["central vacuole", "maintains pressure against cell wall"], "crop_verified": true}
+  ],
+  "history": [
+    {"page": 1, "block": "ed597c68-a140-5c2f-b2a9-04d2dcba8e59", "fact": "Under Ancient Israel, the chapter dates the reign of King David to about 1000–970 BCE.", "keys": ["1000", "970 BCE", "Reign of King David"]},
+    {"page": 1, "block": "ed597c68-a140-5c2f-b2a9-04d2dcba8e59", "fact": "Under Ancient Israel, the chapter dates the reign of King Solomon to about 979–930 BCE.", "keys": ["979", "930 BCE", "Reign of King Solomon"]},
+    {"page": 2, "block": "07b76ae3-e152-5f22-b7b8-594b4a1a1324", "fact": "In the Northeast Africa chronology, the Kingdom of Kerma is dated 2400–1450 BCE.", "keys": ["2400", "1450 BCE", "Kingdom of Kerma"]}
+  ],
+  "maths": [
+    {"page": 54, "block": "e90be353-a122-5180-b20f-668846f6201f", "fact": "Example 2.5.10 yields the roots (-1 ± i√7)/2.", "keys": ["(-1±i√7)/2"], "crop_verified": true},
+    {"page": 54, "block": "39aad735-a096-5ba0-9069-d321e9599176", "fact": "Exercise 2.5.8 gives the roots -2/3 and 1/3.", "keys": ["-2/3", "1/3"], "crop_verified": true},
+    {"page": 54, "block": "30e19ccc-e84a-5db3-a573-f6c5144c451e", "fact": "Table 2.5.1 pairs a negative discriminant b² − 4ac with two complex solutions.", "keys": ["b²−4ac<0", "two complex solutions"], "crop_verified": true}
+  ]
+}

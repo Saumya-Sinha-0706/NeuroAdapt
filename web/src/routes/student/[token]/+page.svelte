@@ -304,11 +304,10 @@
           </nav>
         </details>
       {/if}
+      {#if guide.practice_progress_id}
+        <a class="practice-link" href="#practice-heading">Practice and chapter test</a>
+      {/if}
     </div>
-
-    {#if guide.practice_progress_id}
-      {#key guide.practice_progress_id}<Practice {guide} {base} />{/key}
-    {/if}
 
     <div id="study-content" tabindex="-1">
       {#each visibleSections as section (section.id)}
@@ -351,6 +350,10 @@
         </nav>
       {/if}
     </div>
+
+    {#if guide.practice_progress_id}
+      {#key guide.practice_progress_id}<Practice {guide} {base} />{/key}
+    {/if}
 
     <details id="report" class="report" bind:this={reportForm} bind:open={reportOpen}>
       <summary>Report a problem</summary>
@@ -436,6 +439,7 @@
   .version, .progress, .settings-note, .status, figcaption { color: var(--muted); }
   .version, .progress { font-size: .88em; margin: 0 0 .4em; }
   .reader-tools { display: grid; gap: .55rem; margin-bottom: 1.1rem; }
+  .practice-link { justify-self: start; display: inline-flex; align-items: center; min-height: 2.5rem; }
   .settings, .contents, .study-section, .report {
     background: var(--surface); border: 1px solid var(--line); border-radius: .65rem;
     padding: .7em clamp(.85rem, 3.5vw, 1.5rem);

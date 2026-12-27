@@ -132,6 +132,10 @@ python api/tests/check_publishing.py private/generation-check --visuals --practi
 
 In the browser, start each published chapter test, check a multiple-choice response, and open its source link. Enter a short answer, close and reopen the student link in the same browser, then check that the response is still there. Compare with the model answer and open its source link. Reload with feedback showing and finish the test.
 
+## Experience evaluation
+
+See the [Step 8 checkpoint](api/tests/experience_checkpoint.md) for the three-chapter source audit, timed publishing drill, browser retest, and replay commands. The [adult pilot protocol](api/tests/adult_pilot.md) contains the teacher review tasks, volunteer usability tasks, and balanced learning comparison. Keep participant data in private storage outside Git.
+
 ## Git and CI
 
 The GitHub Actions workflow builds the stack and checks the frontend, API, migration, bucket, and worker when a branch is pushed or a pull request is opened.
