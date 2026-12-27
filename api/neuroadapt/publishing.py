@@ -10,11 +10,12 @@ from sqlalchemy import func, insert, select, update
 
 from neuroadapt.chapters import blocks
 from neuroadapt.db import engine
-from neuroadapt.guide import input_revision
+from neuroadapt.guide import InvalidGuide, input_revision
 from neuroadapt.guide_api import chapter_snapshot, select_cache
 from neuroadapt.guide_schema import Schema, StudyGuide
 from neuroadapt.guide_visuals import supported_graphic
 from neuroadapt.pdf import open_pdf, page_image, png_bytes
+from neuroadapt.practice import PracticeAnswer, PracticeResponse, chapter_test, generate_practice, review_questions
 from neuroadapt.publishing_tables import drafts, links, publications, reports
 from neuroadapt.storage import get_object, source_bytes
 from neuroadapt.teacher import Teacher, owned_chapter, token_hash
@@ -40,6 +41,7 @@ class ItemEdit(Version):
 class GuideItemEdit(ItemEdit):
     visual_id: UUID | None = None
     show_graphic: bool | None = None
+    practice: PracticeAnswer | None = None
 
 
 class Question(ItemEdit):
@@ -161,12 +163,85 @@ def editor(chapter_id: UUID, teacher: Teacher):
         return state
 
 
+@router.post(EDITOR + "/practice")
+def add_practice(chapter_id: UUID, change: Version, teacher: Teacher):
+    with engine().begin() as db:
+        chapter, state = load_editor(db, chapter_id, teacher)
+        check_version(change.version, state["version"])
+        if any(item["kind"] == "practice" for item in state["items"]):
+            return state
+        _, rows = chapter_snapshot(chapter_id, db)
+        revision = input_revision(chapter, rows)
+        guide = StudyGuide.model_validate(db.execute(select_cache(chapter_id, "guide", revision)).scalar_one())
+    try:
+        source, _ = source_bytes(chapter["object_key"], chapter["source_etag"])
+        questions = generate_practice(guide, rows, source)
+    except InvalidGuide as exc:
+        raise HTTPException(422, str(exc)) from exc
+    with engine().begin() as db:
+        _, state = load_editor(db, chapter_id, teacher)
+        check_version(change.version, state["version"])
+        for question in questions:
+            id_, parent, prompt = (question.pop(key) for key in ("id", "chunk", "prompt"))
+            item = make_item(id_, "practice", prompt, "", [question["evidence"]["block_id"]], parent=parent)
+            item["practice"] = question
+            state["items"].append(item)
+        state["publication_id"] = None
+        save_editor(db, chapter_id, state)
+        return state
+
+
+@router.post(EDITOR + "/practice/review")
+def review_practice(chapter_id: UUID, change: Version, teacher: Teacher):
+    with engine().begin() as db:
+        _, state = load_editor(db, chapter_id, teacher)
+        check_version(change.version, state["version"])
+        questions = [dict(item["practice"], id=item["id"], prompt=item["heading"])
+                     for item in state["items"] if item["kind"] == "practice"]
+    if not questions:
+        raise HTTPException(409, "Generate practice questions before running model review.")
+    try:
+        review_questions(questions, require_model=True)
+    except InvalidGuide as exc:
+        raise HTTPException(422, str(exc)) from exc
+    with engine().begin() as db:
+        _, state = load_editor(db, chapter_id, teacher)
+        check_version(change.version, state["version"])
+        items = {item["id"]: item for item in state["items"]}
+        changed = False
+        for question in questions:
+            item = items[question["id"]]
+            review = {key: question[key] for key in ("review", "flags")}
+            if any(item["practice"][key] != value for key, value in review.items()):
+                item["practice"].update(review)
+                item.update(version=str(uuid4()), approved_version=None)
+                changed = True
+        if changed:
+            state["publication_id"] = None
+            save_editor(db, chapter_id, state)
+        return state
+
+
 @router.patch(EDITOR + "/items/{item_id}")
 def edit_item(chapter_id: UUID, item_id: str, change: GuideItemEdit, teacher: Teacher):
     with engine().begin() as db:
         _, state = load_editor(db, chapter_id, teacher)
         item = get_item(state, item_id)
         check_version(change.version, item["version"])
+        practice = item.get("practice")
+        if (practice is None) != (change.practice is None):
+            raise HTTPException(422, "Practice items require an answer and explanation.")
+        if practice is not None:
+            if bool(practice["options"]) != bool(change.practice.options):
+                raise HTTPException(422, "Keep the original question type.")
+            updated = change.practice.model_dump()
+            if change.heading != item["heading"] or any(practice[key] != value for key, value in updated.items()):
+                practice.update(updated, review={"method": "edited", "answer": ""})
+                practice["flags"] = ["The question was edited after the independent check. Review against the source."]
+                item.update(heading=change.heading, version=str(uuid4()), approved_version=None)
+                state["publication_id"] = None
+                save_editor(db, chapter_id, state)
+            return state
         visual = item["visual"]
         block_ids = item["block_ids"]
         generated = "evidence" in item
@@ -257,8 +332,13 @@ def publication_content(db, chapter, state):
         if "evidence" in item:
             entry["evidence"] = item["evidence"]
             entry["graphic"] = item["graphic"] if item["show_graphic"] else None
+        if "practice" in item:
+            entry["practice"] = {key: item["practice"][key] for key in ("options", "answer", "explanation", "evidence")}
         items.append(entry)
     snapshot = dict(title=chapter["title"], subject=chapter["subject"], sources=sources, items=items)
+    practice = [item for item in items if item["kind"] == "practice"]
+    if practice:
+        snapshot["chapter_test"] = chapter_test(practice)
     manifest = dict(object_key=chapter["object_key"], source_etag=chapter["source_etag"], assets=assets)
     return snapshot, manifest
 
@@ -371,7 +451,28 @@ def accessible_version(db, token, *, lock=False):
 def student_guide(token: ShareToken):
     with engine().connect() as db:
         published = accessible_version(db, token)
-        return dict(published["snapshot"], version=published["version"])
+        snapshot = dict(published["snapshot"], version=published["version"])
+        if "chapter_test" in snapshot:
+            snapshot["practice_progress_id"] = str(published["id"])
+        snapshot["items"] = [
+            dict(item, practice={"options": item["practice"]["options"]}) if "practice" in item else item
+            for item in snapshot["items"]
+        ]
+        return snapshot
+
+
+@router.post(STUDENT + "/practice/{item_id}/feedback")
+def practice_feedback(token: ShareToken, item_id: str, submission: PracticeResponse):
+    with engine().connect() as db:
+        item = get_item(accessible_version(db, token)["snapshot"], item_id)
+    if item["kind"] != "practice":
+        raise HTTPException(404, "Practice question not found.")
+    practice = item["practice"]
+    options = practice["options"]
+    if options and submission.response not in options:
+        raise HTTPException(422, "Choose one of the available options.")
+    return dict(answer=practice["answer"], explanation=practice["explanation"],
+                evidence=practice["evidence"], correct=submission.response == practice["answer"] if options else None)
 
 
 def approved_asset(token, block_id):

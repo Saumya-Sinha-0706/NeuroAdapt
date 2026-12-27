@@ -5,7 +5,7 @@ const id = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const item = '[a-z0-9_]{1,80}';
 const routes = {
   GET: new RegExp(`^(?:${id}(?:/guide|/source|/pages/[1-9][0-9]*|/blocks/${id}/crop|/editor(?:/publications)?)?)?$`, 'i'),
-  POST: new RegExp(`^(?:${id}/(?:retry|guide|editor/(?:publish|questions|items/${item}/approval|publications/${id}/links|reports/${id}/resolve)))?$`, 'i'),
+  POST: new RegExp(`^(?:${id}/(?:retry|guide|editor/(?:publish|questions|practice(?:/review)?|items/${item}/approval|publications/${id}/links|reports/${id}/resolve)))?$`, 'i'),
   PATCH: new RegExp(`^${id}/(?:blocks/${id}|guide/flags/[0-9a-f]{64}|editor/items/${item})$`, 'i'),
   DELETE: new RegExp(`^${id}/editor/links/${id}$`, 'i')
 };

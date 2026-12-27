@@ -18,6 +18,9 @@
   let body = $state('');
   let visualId = $state('');
   let showGraphic = $state(false);
+  let practiceAnswer = $state('');
+  let practiceExplanation = $state('');
+  let practiceOptions = $state<string[]>([]);
   let busy = $state(false);
   let adding = $state(false);
   let question = $state('');
@@ -26,18 +29,37 @@
   let notice = $state('');
   let form = $state<HTMLElement>();
   let pending = $derived(draft.items.filter((entry) => entry.approved_version !== entry.version).length);
+  let practiceItems = $derived(draft.items.filter((entry) => entry.practice));
+  let flagged = $derived(practiceItems.filter((entry) =>
+    entry.practice?.flags.length && entry.approved_version !== entry.version));
 
   let dirty = $derived(!!item &&
     (heading.trim() !== item.heading || body.trim() !== item.body || visualId !== (item.visual ?? '') ||
-      showGraphic !== !!item.show_graphic));
-  const labels = { overview: 'Overview', term: 'Key term', chunk: 'Teaching chunk', visual: 'Visual', question: 'Question' };
+      showGraphic !== !!item.show_graphic || (!!item.practice && (
+        practiceAnswer.trim() !== item.practice.answer || practiceExplanation.trim() !== item.practice.explanation ||
+        practiceOptions.some((option, index) => option.trim() !== item.practice?.options[index])
+      ))));
+  let invalidPractice = $derived(!!item?.practice && (!practiceAnswer.trim() || !practiceExplanation.trim() ||
+    (practiceOptions.length > 0 && (!practiceOptions.includes(practiceAnswer) || practiceOptions.some(option => !option.trim())))));
+  const labels = {
+    overview: 'Overview', term: 'Key term', chunk: 'Teaching chunk', visual: 'Visual',
+    question: 'Question', practice: 'Practice question'
+  };
 
   $effect(() => {
     heading = item?.heading ?? '';
     body = item?.body ?? '';
     visualId = item?.visual ?? '';
     showGraphic = !!item?.show_graphic;
+    practiceAnswer = item?.practice?.answer ?? '';
+    practiceExplanation = item?.practice?.explanation ?? '';
+    practiceOptions = [...(item?.practice?.options ?? [])];
   });
+
+  function editOption(index: number, value: string) {
+    if (practiceAnswer === practiceOptions[index]) practiceAnswer = value;
+    practiceOptions[index] = value;
+  }
 
   function choose(entry: ReviewItem, source = entry.block_ids[0]) {
     adding = false;
@@ -90,6 +112,32 @@
     <h4>Item review</h4>
     <span>{draft.items.length - pending} of {draft.items.length} approved</span>
   </div>
+  {#if !practiceItems.length}
+    <button type="button" disabled={busy || dirty} onclick={() => run(async () => {
+      const updated: Draft = await request('/practice', { version: draft.version });
+      onChange(updated);
+      const first = updated.items.find((entry) => entry.practice?.flags.length)
+        ?? updated.items.find((entry) => entry.practice);
+      if (first) choose(first);
+      notice = 'Practice questions and the chapter test are ready for review.';
+    })}>Generate practice and chapter test</button>
+  {:else}
+    <div class="actions">
+      {#if flagged.length}
+        <button type="button" disabled={busy || dirty} onclick={() => {
+          const index = flagged.findIndex((entry) => entry.id === item?.id);
+          choose(flagged[(index + 1) % flagged.length]);
+        }}>Review flagged practice ({flagged.length})</button>
+      {/if}
+      <button type="button" disabled={busy || dirty} onclick={() => run(async () => {
+        const updated: Draft = await request('/practice/review', { version: draft.version });
+        onChange(updated);
+        const next = updated.items.find((entry) => entry.practice?.flags.length && entry.approved_version !== entry.version);
+        if (next) choose(next);
+        notice = 'Independent model review complete.';
+      })}>Run practice model review</button>
+    </div>
+  {/if}
   {#if item}
     <label>Guide item
       <select value={item.id} disabled={busy} onchange={(event) => {
@@ -103,6 +151,21 @@
     </label>
     {#if !adding}
       <p class="status">{item.approved_version === item.version ? 'Approved' : 'Needs review'}</p>
+      {#if item.practice}
+        <p><strong>{draft.items.find((entry) => entry.id === item.parent)?.heading}</strong>
+          · {item.practice.options.length ? 'Multiple choice' : 'Short answer'}</p>
+        <p>{item.practice.review.method === 'model' ? 'Independent model review'
+          : item.practice.review.method === 'source' ? 'Independent source check · review model unconfigured'
+          : 'Edited after independent review'}
+          {#if item.practice.review.answer} · Answer: {item.practice.review.answer}{/if}</p>
+        {#if item.practice.flags.length}
+          <ul aria-label="Practice review flags">
+            {#each item.practice.flags as flag}<li>{flag}</li>{/each}
+          </ul>
+        {/if}
+        <p><strong>Supporting fact</strong> {item.practice.evidence.fact}</p>
+        <p><strong>Source passage · p. {item.practice.evidence.page}</strong> {item.practice.evidence.sentence}</p>
+      {/if}
       {#if item.evidence}
         <GuideVisual graphic={showGraphic ? item.graphic : null} evidence={item.evidence}
           sources={item.block_ids} {heading} description={body} />
@@ -112,26 +175,44 @@
       {:else if item.visual}
         <img src={base + '/blocks/' + item.visual + '/crop'} alt={item.heading} />
       {/if}
-      <label>{item.kind === 'question' ? 'Question' : item.visual ? 'Image description' : 'Heading'}
+      <label>{item.kind === 'question' || item.practice ? 'Question' : item.visual ? 'Image description' : 'Heading'}
         <input bind:value={heading} maxlength="200" disabled={busy} />
       </label>
-      <label>{item.kind === 'question' ? 'Answer or explanation (optional)' : item.evidence ? 'Text description' : item.visual ? 'Caption' : 'Content'}
+      {#if item.practice}
+        {#each practiceOptions as option, index (index)}
+          <label>Option {index + 1}<input value={option} maxlength="220"
+            oninput={(event) => editOption(index, event.currentTarget.value)} /></label>
+        {/each}
+        <label>Model answer
+          {#if practiceOptions.length}
+            <select bind:value={practiceAnswer}>
+              {#each practiceOptions as option, index (index)}<option value={option}>{option}</option>{/each}
+            </select>
+          {:else}
+            <input bind:value={practiceAnswer} maxlength="220" />
+          {/if}
+        </label>
+        <label>Explanation<textarea bind:value={practiceExplanation} maxlength="850" rows="3"></textarea></label>
+      {:else}
+        <label>{item.kind === 'question' ? 'Answer or explanation (optional)' : item.evidence ? 'Text description' : item.visual ? 'Caption' : 'Content'}
           <textarea bind:value={body} rows="7" maxlength="50000" disabled={busy}
             aria-describedby={item.visual ? 'visual-caption-help' : undefined}></textarea>
-      </label>
-        {#if item.visual}
-          <p class="status" id="visual-caption-help">Include the labels, values, or equation steps students need to understand the image. The reader displays and reads this caption aloud.</p>
-        {/if}
+        </label>
+      {/if}
+      {#if item.visual}
+        <p class="status" id="visual-caption-help">Include the labels, values, or equation steps students need to understand the image. The reader displays and reads this caption aloud.</p>
+      {/if}
       <div class="actions sources">
         {#each item.block_ids as id, index (id)}
           <button type="button" onclick={() => onSource(id)} aria-pressed={sourceId === id}>View source {index + 1}</button>
         {/each}
       </div>
       <div class="actions">
-        <button type="button" disabled={busy || !dirty || !heading.trim() || (!!item.evidence && !body.trim())} onclick={() => run(async () => {
+        <button type="button" disabled={busy || !dirty || !heading.trim() || invalidPractice || (!!item.evidence && !body.trim())} onclick={() => run(async () => {
           onChange(await request('/items/' + item.id, {
             version: item.version, heading, body, visual_id: visualId || null,
-            show_graphic: item.graphic ? showGraphic : undefined
+            show_graphic: item.graphic ? showGraphic : undefined,
+            practice: item.practice ? { answer: practiceAnswer, explanation: practiceExplanation, options: practiceOptions } : undefined
           }, 'PATCH'));
           notice = 'Saved. Review and approve the updated item.';
         })}>Save edit</button>

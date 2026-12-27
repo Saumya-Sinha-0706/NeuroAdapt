@@ -1,5 +1,6 @@
 <script lang="ts">
   import GuideVisual from '../../GuideVisual.svelte';
+  import Practice from '../../Practice.svelte';
   import { onMount, tick } from 'svelte';
   import type { PublishedItem } from '../../../lib/publishing';
   import {
@@ -304,6 +305,10 @@
         </details>
       {/if}
     </div>
+
+    {#if guide.practice_progress_id}
+      {#key guide.practice_progress_id}<Practice {guide} {base} />{/key}
+    {/if}
 
     <div id="study-content" tabindex="-1">
       {#each visibleSections as section (section.id)}

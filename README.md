@@ -115,6 +115,23 @@ python api/tests/check_publishing.py private/generation-check --visuals
 python -m unittest discover -s api/tests
 ```
 
+## Practice questions and chapter tests
+
+Open **Study guide** and select **Generate practice and chapter test**. Generation adds one multiple-choice and one short-answer recall question per teaching chunk. The chapter test selects up to ten questions across the chapter. Each draft question records the supporting fact, the sentence or chronology entry, and the PDF passage used for the explanation. Formula-only chunks can use nearby explanatory text.
+
+Set `PRACTICE_REVIEW_MODEL` and `PRACTICE_REVIEW_URL` in `.env` to use a separate review model. Use the full URL of a chat completions endpoint that supports JSON object responses. Set `PRACTICE_REVIEW_TOKEN` if authentication is required, then recreate the API service. The review request sends the question, options, and cited sentence while withholding the answer key and explanation. With the model unconfigured, generation runs an independent source-text check and labels it in the editor. Use **Run practice model review** after configuring the model or editing questions. Review flagged disagreements and ambiguous options alongside their sources, then approve the questions before publishing.
+
+Students can start a chapter test or choose a section to practise. Both modes show one question at a time, and the timer starts off. Multiple-choice feedback shows the answer and links to the source passage. Short answers show the student's response alongside the model answer. This browser remembers the current question, the response in progress, and completion for each published version.
+
+Run the Step 7 API checkpoint on the three saved corpus exports. It uses a controlled model response to exercise the review request and flag handling.
+
+```powershell
+$env:PYTHONPATH = 'api'
+python api/tests/check_publishing.py private/generation-check --visuals --practice
+```
+
+In the browser, start each published chapter test, check a multiple-choice response, and open its source link. Enter a short answer, close and reopen the student link in the same browser, then check that the response is still there. Compare with the model answer and open its source link. Reload with feedback showing and finish the test.
+
 ## Git and CI
 
 The GitHub Actions workflow builds the stack and checks the frontend, API, migration, bucket, and worker when a branch is pushed or a pull request is opened.

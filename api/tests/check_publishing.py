@@ -29,6 +29,7 @@ from neuroadapt.guide import input_revision
 from neuroadapt.guide_api import cache_table, chapter_snapshot
 from neuroadapt.main import app
 from neuroadapt.pdf import open_pdf, page_image, png_bytes
+from neuroadapt.practice import source_review
 from neuroadapt.teacher import encode_password, teachers
 
 SUBJECTS = ("biology", "history", "maths")
@@ -108,7 +109,79 @@ def http(origin, path, status=200, *, method="GET", body=None, token=None, png=F
         return json.loads(data) if data else None
 
 
-def checkpoint(origin, chapters, *, visuals=False):
+def review_fixture(request, timeout):
+    message = json.loads(request.data)["messages"][-1]
+    batch = json.loads(message["content"])
+    answers = []
+    for item in batch:
+        assert set(item) == {"id", "question", "options", "passage"}
+        answer = source_review(item)
+        if item["id"] == "practice_1_1":
+            answer.update(answer="Planted disagreement", ambiguity="Two options could fit.")
+        answers.append(answer)
+    return BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps({"answers": answers})}}]}).encode())
+
+
+def check_practice_draft(origin, editor, owner, draft, guide):
+    with (
+        patch.dict("os.environ", {
+            "PRACTICE_REVIEW_MODEL": "checkpoint-reviewer",
+            "PRACTICE_REVIEW_URL": "http://checkpoint.invalid/completions",
+        }),
+        patch("neuroadapt.practice.urlopen", review_fixture),
+    ):
+        updated = http(origin, editor + "/practice", method="POST", body={"version": draft["version"]}, token=owner)
+        assert http(origin, editor + "/practice/review", method="POST",
+                    body={"version": updated["version"]}, token=owner) == updated
+    with patch.dict("os.environ", {"PRACTICE_REVIEW_MODEL": "", "PRACTICE_REVIEW_URL": ""}):
+        http(origin, editor + "/practice/review", 422, method="POST",
+             body={"version": updated["version"]}, token=owner)
+    http(origin, editor + "/practice", 409, method="POST", body={"version": draft["version"]}, token=owner)
+    assert http(origin, editor + "/practice", method="POST", body={"version": updated["version"]}, token=owner) == updated
+    items = [item for item in updated["items"] if item["kind"] == "practice"]
+    assert len(items) == 2 * len(guide["chunks"])
+    for number in range(1, len(guide["chunks"]) + 1):
+        pair = [item for item in items if item["parent"] == f"chunk_{number}"]
+        assert len(pair) == 2 and bool(pair[0]["practice"]["options"]) and not pair[1]["practice"]["options"]
+        for item in pair:
+            practice = item["practice"]
+            assert practice["answer"] and practice["explanation"] and not item["approved_version"]
+            assert practice["evidence"]["fact"] and practice["evidence"]["sentence"]
+            assert practice["review"]["method"] == "model"
+    assert "differs" in items[0]["practice"]["flags"][0]
+    assert items[0]["practice"]["flags"][1] == "Possible ambiguity. Two options could fit."
+    return updated
+
+
+def check_practice_feedback(origin, student, snapshot, chapter, draft):
+    questions = {item["id"]: item for item in draft["items"] if item["kind"] == "practice"}
+    test = snapshot["chapter_test"]
+    assert 2 <= len(test) <= 10 and len(test) == len(set(test))
+    assert {bool(questions[id_]["practice"]["options"]) for id_ in test} == {True, False}
+    for id_ in test:
+        teacher_item = questions[id_]["practice"]
+        item = next(item["practice"] for item in snapshot["items"] if item["id"] == id_)
+        assert item == {"options": teacher_item["options"]}
+        endpoint = student + f"/practice/{id_}/feedback"
+        answer = teacher_item["answer"]
+        response = http(origin, endpoint, method="POST", body={"response": answer})
+        evidence = response["evidence"]
+        assert response["answer"] == answer and response["explanation"] == teacher_item["explanation"]
+        assert evidence == teacher_item["evidence"]
+        source = next(block for block in chapter["blocks"] if block["id"] == evidence["block_id"])
+        assert source["regions"][evidence["passage"]]["page"] == evidence["page"]
+        assert snapshot["sources"][evidence["block_id"]]["passages"][evidence["passage"]] == evidence["page"]
+        http(origin, student + f"/sources/{evidence['block_id']}/passages/{evidence['passage']}", png=True)
+        if item["options"]:
+            assert response["correct"] is True
+            wrong = next(option for option in item["options"] if option != answer)
+            assert http(origin, endpoint, method="POST", body={"response": wrong})["correct"] is False
+            http(origin, endpoint, 422, method="POST", body={"response": "Not an option"})
+        else:
+            assert response["correct"] is None
+
+
+def checkpoint(origin, chapters, *, visuals=False, practice=False):
     def login(username):
         return http(origin, "/teacher/session", 201, method="POST", body={
             "username": username, "password": PASSWORD,
@@ -145,6 +218,9 @@ def checkpoint(origin, chapters, *, visuals=False):
         draft = http(origin, editor, token=owner)
         http(origin, editor + "/publish", 409, method="POST", body={"version": draft["version"]}, token=owner)
         http(origin, "/student/" + "a" * 43, 404)
+        if practice:
+            http(origin, editor + "/practice", 404, method="POST", body={"version": draft["version"]}, token=other)
+            draft = check_practice_draft(origin, editor, owner, draft, guide)
 
         draft = http(origin, editor + "/questions", 201, method="POST", token=owner, body={
             "version": draft["version"], "heading": "Checkpoint question?", "body": "Checkpoint answer.",
@@ -185,6 +261,8 @@ def checkpoint(origin, chapters, *, visuals=False):
         assert not {"review", "revision", "object_key", "facts", "manifest"} & snapshot.keys()
         assert all("approved_version" not in item for item in snapshot["items"])
         assert set(snapshot["sources"]) == {id_ for item in snapshot["items"] for id_ in item["block_ids"]}
+        if practice:
+            check_practice_feedback(origin, student, snapshot, chapter, draft)
         if awaiting:
             item = next(entry for entry in snapshot["items"] if entry["id"] == awaiting["id"])
             assert all(item[key] == awaiting[key] for key in ("body", "graphic", "evidence"))
@@ -262,11 +340,16 @@ def checkpoint(origin, chapters, *, visuals=False):
         http(origin, student, 404)
         http(origin, student + passage, 404)
         http(origin, student + "/reports", 404, method="POST", body={"message": "Revoked"})
+        if practice:
+            http(origin, student + f"/practice/{snapshot['chapter_test'][0]}/feedback", 404,
+                 method="POST", body={"response": "Revoked"})
         assert http(origin, newer_student)["version"] == 2
         replacement = http(origin, editor + f"/publications/{activity['versions'][0]['id']}/links",
                            201, method="POST", token=owner)
         assert http(origin, "/student/" + replacement["token"]) == snapshot
         print(f"{subject}: authentication, approvals, sources, snapshot isolation, reports, and revocation passed")
+        if practice:
+            print(f"{subject}: {len(snapshot['chapter_test'])} test questions, blind review flags, and passage feedback passed")
 
     http(origin, "/teacher/session", 204, method="DELETE", token=owner)
     http(origin, "/chapters", 401, token=owner)
@@ -277,6 +360,7 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("--serve", type=int, help="Serve the fixtures on this port for browser checks.")
     parser.add_argument("--visuals", action="store_true", help="Regenerate all three guides and test visual approval.")
+    parser.add_argument("--practice", action="store_true", help="Test practice generation, blind review, and feedback.")
     args = parser.parse_args()
     with TemporaryDirectory() as temp, ExitStack() as stack:
         database = create_engine("sqlite:///" + str(Path(temp) / "checkpoint.db"))
@@ -320,7 +404,8 @@ def main():
                     if not thread.is_alive() or monotonic() >= deadline:
                         raise RuntimeError("Checkpoint server failed to start.")
                     sleep(.05)
-                checkpoint(f"http://127.0.0.1:{listener.getsockname()[1]}", chapters, visuals=args.visuals)
+                checkpoint(f"http://127.0.0.1:{listener.getsockname()[1]}", chapters,
+                           visuals=args.visuals, practice=args.practice)
             finally:
                 server.should_exit = True
                 thread.join(timeout=10)
