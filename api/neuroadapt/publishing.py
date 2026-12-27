@@ -13,6 +13,7 @@ from neuroadapt.db import engine
 from neuroadapt.guide import input_revision
 from neuroadapt.guide_api import chapter_snapshot, select_cache
 from neuroadapt.guide_schema import Schema, StudyGuide
+from neuroadapt.guide_visuals import supported_graphic
 from neuroadapt.pdf import open_pdf, page_image, png_bytes
 from neuroadapt.publishing_tables import drafts, links, publications, reports
 from neuroadapt.storage import get_object, source_bytes
@@ -38,6 +39,7 @@ class ItemEdit(Version):
 
 class GuideItemEdit(ItemEdit):
     visual_id: UUID | None = None
+    show_graphic: bool | None = None
 
 
 class Question(ItemEdit):
@@ -65,6 +67,7 @@ def make_item(item_id, kind, heading, body, block_ids, *, visual=None, parent=No
 
 def initial_state(guide):
     facts = {fact.id: fact for fact in guide.facts}
+    source_order = {source.block_id: index for index, source in enumerate(guide.sources)}
     crops = {source.block_id for source in guide.sources if source.has_crop}
 
     def cited(point):
@@ -97,6 +100,21 @@ def initial_state(guide):
                 body.append(exact)
         items.append(make_item(item_id, "chunk", chunk.heading, "\n\n".join(body), chunk.block_ids))
         items.extend(visuals)
+        for j, visual in enumerate(chunk.visuals, 1):
+            evidence = {key: facts[key].block_ids for key in visual.fact_ids
+                        if key in facts and set(facts[key].block_ids) <= source_order.keys()}
+            graphic = visual.graphic
+            supported = set(visual.fact_ids) == evidence.keys() and supported_graphic(
+                graphic, {key: facts[key] for key in evidence}, source_order,
+            )
+            item = make_item(
+                f"{item_id}_graphic_{j}", "visual", visual.title, visual.description,
+                [block for ids in evidence.values() for block in ids] or chunk.block_ids, parent=item_id,
+            )
+            item["evidence"] = {key: list(map(str, ids)) for key, ids in evidence.items()}
+            item["graphic"] = graphic.model_dump(mode="json") if supported and graphic else None
+            item["show_graphic"] = bool(item["graphic"])
+            items.append(item)
     return dict(version=str(uuid4()), items=items, publication_id=None)
 
 
@@ -151,9 +169,17 @@ def edit_item(chapter_id: UUID, item_id: str, change: GuideItemEdit, teacher: Te
         check_version(change.version, item["version"])
         visual = item["visual"]
         block_ids = item["block_ids"]
+        generated = "evidence" in item
+        show_graphic = item.get("show_graphic", False)
+        if generated and not change.body:
+            raise HTTPException(422, "Enter a text description for this visual.")
+        if change.show_graphic is not None:
+            if not item.get("graphic"):
+                raise HTTPException(422, "This item has no renderable graphic.")
+            show_graphic = change.show_graphic
         if change.visual_id is not None and str(change.visual_id) != visual:
-            if item["kind"] != "visual":
-                raise HTTPException(422, "Only visual items can use a replacement image.")
+            if item["kind"] != "visual" or generated:
+                raise HTTPException(422, "Only source-image items can use a replacement image.")
             replacement = db.execute(select(blocks.c.id).where(
                 blocks.c.document_id == chapter_id, blocks.c.id == change.visual_id, blocks.c.crop_key.is_not(None),
             )).scalar_one_or_none()
@@ -161,11 +187,15 @@ def edit_item(chapter_id: UUID, item_id: str, change: GuideItemEdit, teacher: Te
                 raise HTTPException(404, "Image crop not found in this chapter.")
             visual = str(replacement)
             block_ids = [visual]
-        if (item["heading"], item["body"], item["visual"]) != (change.heading, change.body, visual):
+        if (item["heading"], item["body"], item["visual"], item.get("show_graphic", False)) != (
+            change.heading, change.body, visual, show_graphic,
+        ):
             item.update(
                 heading=change.heading, body=change.body, visual=visual, block_ids=block_ids,
                 version=str(uuid4()), approved_version=None,
             )
+            if generated:
+                item["show_graphic"] = show_graphic
             state["publication_id"] = None
             save_editor(db, chapter_id, state)
         return state
@@ -221,11 +251,14 @@ def publication_content(db, chapter, state):
             passages=[region["page"] for region in row["regions"]],
         )
         assets[block_id] = dict(regions=row["regions"], crop_key=row["crop_key"])
-    snapshot = dict(
-        title=chapter["title"], subject=chapter["subject"], sources=sources,
-        items=[{key: item[key] for key in ("id", "kind", "heading", "body", "block_ids", "visual", "parent")}
-               for item in state["items"]],
-    )
+    items = []
+    for item in state["items"]:
+        entry = {key: item[key] for key in ("id", "kind", "heading", "body", "block_ids", "visual", "parent")}
+        if "evidence" in item:
+            entry["evidence"] = item["evidence"]
+            entry["graphic"] = item["graphic"] if item["show_graphic"] else None
+        items.append(entry)
+    snapshot = dict(title=chapter["title"], subject=chapter["subject"], sources=sources, items=items)
     manifest = dict(object_key=chapter["object_key"], source_etag=chapter["source_etag"], assets=assets)
     return snapshot, manifest
 

@@ -10,8 +10,9 @@ from neuroadapt.guide_extract import FRONT, Block, clean, extract_section, headi
 from neuroadapt.guide_schema import (
     Chunk, CitedText, Definition, Extraction, Overview, SectionPlan, StudyGuide, TeachingChunk, WrittenChunk,
 )
+from neuroadapt.guide_visuals import section_visuals
 
-VERSION = "guide-4"
+VERSION = "guide-5"
 EXACT = {"figure", "formula", "quotation"}
 CONTEXT_START = re.compile(
     r"^(?:These|Those|This|That|They|It|Its|Therefore|Thus|However|Next|But|Then|So|Here|There|In our study"
@@ -314,6 +315,7 @@ def build_guide(chapter, rows: list[Block], revision, cached, original_quotes):
     all_facts = {}
     chunks = []
     for section in sections(rows):
+        section_chunks = []
         key = digest([VERSION, chapter["source_etag"], [asdict(row) for row in section]])
         block_ids = {row.id for row in section}
 
@@ -325,8 +327,6 @@ def build_guide(chapter, rows: list[Block], revision, cached, original_quotes):
 
         extracted = cached("extract", key, Extraction, lambda: extract_section(section, original_quotes), check_extraction)
         facts = {fact.id: fact for fact in extracted.facts}
-        all_facts.update(facts)
-
         def check_plan(result):
             for plan in result.chunks:
                 require_subset(plan.fact_ids, facts)
@@ -349,10 +349,14 @@ def build_guide(chapter, rows: list[Block], revision, cached, original_quotes):
                                  [fact.model_dump(mode="json") for fact in assigned]]),
                 WrittenChunk, lambda: write_chunk(plan, assigned), check_writing,
             )
-            chunks.append(Chunk(
+            section_chunks.append(Chunk(
                 **written.model_dump(), exact_items=exact,
                 block_ids=list(dict.fromkeys(block_id for fact in assigned for block_id in fact.block_ids)),
             ))
+        # Keep visual-only facts out of the writing and glossary inputs.
+        section_visuals(section, section_chunks, facts)
+        all_facts.update(facts)
+        chunks.extend(section_chunks)
     if not chunks:
         raise InvalidGuide("This chapter has no usable teaching blocks.")
 
@@ -363,7 +367,8 @@ def build_guide(chapter, rows: list[Block], revision, cached, original_quotes):
         for entry in result.glossary:
             require_subset(entry.block_ids, refs)
 
-    front = cached("overview", revision, Overview, lambda: overview(chapter, rows, chunks, all_facts), check_overview)
+    teaching_facts = {key: fact for key, fact in all_facts.items() if fact.kind != "visual_source"}
+    front = cached("overview", revision, Overview, lambda: overview(chapter, rows, chunks, teaching_facts), check_overview)
     used = {block_id for fact in all_facts.values() for block_id in fact.block_ids}
     return StudyGuide(
         **front.model_dump(), revision=revision, generation_version=generation_version(),

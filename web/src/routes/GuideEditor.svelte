@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import type { Draft, ReviewItem, StudentLink } from '../lib/publishing';
   import StudyGuide, { type Guide, type ReviewFlag } from './StudyGuide.svelte';
+  import GuideVisual from './GuideVisual.svelte';
 
   let { guide, draft, base, sourceId, visualSources, onChange, onSource, onReview, onPublished }: {
     guide: Guide; draft: Draft; base: string; sourceId: string;
@@ -16,6 +17,7 @@
   let heading = $state('');
   let body = $state('');
   let visualId = $state('');
+  let showGraphic = $state(false);
   let busy = $state(false);
   let adding = $state(false);
   let question = $state('');
@@ -26,13 +28,15 @@
   let pending = $derived(draft.items.filter((entry) => entry.approved_version !== entry.version).length);
 
   let dirty = $derived(!!item &&
-    (heading.trim() !== item.heading || body.trim() !== item.body || visualId !== (item.visual ?? '')));
+    (heading.trim() !== item.heading || body.trim() !== item.body || visualId !== (item.visual ?? '') ||
+      showGraphic !== !!item.show_graphic));
   const labels = { overview: 'Overview', term: 'Key term', chunk: 'Teaching chunk', visual: 'Visual', question: 'Question' };
 
   $effect(() => {
     heading = item?.heading ?? '';
     body = item?.body ?? '';
     visualId = item?.visual ?? '';
+    showGraphic = !!item?.show_graphic;
   });
 
   function choose(entry: ReviewItem, source = entry.block_ids[0]) {
@@ -99,17 +103,23 @@
     </label>
     {#if !adding}
       <p class="status">{item.approved_version === item.version ? 'Approved' : 'Needs review'}</p>
-      {#if item.visual}
+      {#if item.evidence}
+        <GuideVisual graphic={showGraphic ? item.graphic : null} evidence={item.evidence}
+          sources={item.block_ids} {heading} description={body} />
+        {#if item.graphic}
+          <label class="graphic-option"><input type="checkbox" bind:checked={showGraphic} disabled={busy} /> Show graphic to students</label>
+        {/if}
+      {:else if item.visual}
         <img src={base + '/blocks/' + item.visual + '/crop'} alt={item.heading} />
       {/if}
-      <label>{item.kind === 'question' ? 'Question' : item.kind === 'visual' ? 'Image description' : 'Heading'}
+      <label>{item.kind === 'question' ? 'Question' : item.visual ? 'Image description' : 'Heading'}
         <input bind:value={heading} maxlength="200" disabled={busy} />
       </label>
-      <label>{item.kind === 'question' ? 'Answer or explanation (optional)' : item.kind === 'visual' ? 'Caption' : 'Content'}
+      <label>{item.kind === 'question' ? 'Answer or explanation (optional)' : item.evidence ? 'Text description' : item.visual ? 'Caption' : 'Content'}
           <textarea bind:value={body} rows="7" maxlength="50000" disabled={busy}
-            aria-describedby={item.kind === 'visual' ? 'visual-caption-help' : undefined}></textarea>
+            aria-describedby={item.visual ? 'visual-caption-help' : undefined}></textarea>
       </label>
-        {#if item.kind === 'visual'}
+        {#if item.visual}
           <p class="status" id="visual-caption-help">Include the labels, values, or equation steps students need to understand the image. The reader displays and reads this caption aloud.</p>
         {/if}
       <div class="actions sources">
@@ -118,9 +128,10 @@
         {/each}
       </div>
       <div class="actions">
-        <button type="button" disabled={busy || !dirty || !heading.trim()} onclick={() => run(async () => {
+        <button type="button" disabled={busy || !dirty || !heading.trim() || (!!item.evidence && !body.trim())} onclick={() => run(async () => {
           onChange(await request('/items/' + item.id, {
-            version: item.version, heading, body, visual_id: visualId || null
+            version: item.version, heading, body, visual_id: visualId || null,
+            show_graphic: item.graphic ? showGraphic : undefined
           }, 'PATCH'));
           notice = 'Saved. Review and approve the updated item.';
         })}>Save edit</button>
@@ -188,6 +199,8 @@
   .status { color: #466358; font-weight: 650; }
   label, form { display: grid; gap: .3rem; min-width: 0; font-size: .87rem; }
   input, select, textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: .4rem; border: 1px solid #b9ccc0; border-radius: .3rem; font: inherit; }
+  .graphic-option { display: flex; align-items: center; gap: .4rem; }
+  .graphic-option input { width: auto; }
   img { max-width: 100%; max-height: 20rem; object-fit: contain; }
   button { justify-self: start; padding: .34rem .54rem; cursor: pointer; font: inherit; font-size: .8rem; color: #215843; background: #edf6ef; border: 1px solid #bad0c1; border-radius: .3rem; }
   button[aria-pressed='true'] { border-color: #387555; }

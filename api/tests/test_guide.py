@@ -7,7 +7,8 @@ from uuid import uuid4
 
 from neuroadapt.guide import InvalidGuide, build_guide, input_revision, write_chunk
 from neuroadapt.guide_extract import Block, extract_section, sections
-from neuroadapt.guide_schema import Extraction, Fact, TeachingChunk
+from neuroadapt.guide_schema import Extraction, Fact, TeachingChunk, Visual
+from neuroadapt.guide_visuals import supported_graphic
 from pydantic import ValidationError
 
 
@@ -67,6 +68,47 @@ class GuideTests(TestCase):
     def test_fact_requires_a_source(self):
         with self.assertRaises(ValidationError):
             Fact(id="missing", kind="claim", text="A claim.", block_ids=[])
+
+    def test_broken_diagram_retains_its_text_and_citations(self):
+        payload = {
+            "title": "Two steps",
+            "description": "1. First step.\n\n2. Second step.",
+            "fact_ids": ["first", "second"],
+            "graphic": {
+                "kind": "flowchart",
+                "steps": [
+                    {"text": "First step", "fact_ids": ["first"]},
+                    {"text": "Second step", "fact_ids": ["second"]},
+                ],
+                "arrows": [{"start": 0, "end": 1, "fact_ids": ["first", "second"]}],
+            },
+        }
+        self.assertIsNotNone(Visual.model_validate(payload).graphic)
+        payload["graphic"]["arrows"][0]["end"] = 9
+        fallback = Visual.model_validate(payload)
+        self.assertIsNone(fallback.graphic)
+        self.assertEqual(fallback.description, payload["description"])
+        self.assertEqual(fallback.fact_ids, payload["fact_ids"])
+        del payload["graphic"]
+        self.assertEqual(Visual.model_validate(payload), fallback)
+
+    def test_source_order_is_required_even_when_flowchart_edges_are_valid(self):
+        rows = [self.block("Open the guide."), self.block("Review the sources.")]
+        facts = {
+            str(index): Fact(id=str(index), kind="visual_source", text=row.text, block_ids=[row.id])
+            for index, row in enumerate(rows)
+        }
+        source_order = {row.id: index for index, row in enumerate(rows)}
+        steps = [{"text": fact.text, "fact_ids": [fact.id]} for fact in facts.values()]
+        payload = {
+            "title": "Review the guide", "description": "Open the guide, then review the sources.",
+            "fact_ids": list(facts),
+            "graphic": {"kind": "flowchart", "steps": steps,
+                        "arrows": [{"start": 0, "end": 1, "fact_ids": list(facts)}]},
+        }
+        self.assertTrue(supported_graphic(Visual.model_validate(payload).graphic, facts, source_order))
+        steps.reverse()
+        self.assertFalse(supported_graphic(Visual.model_validate(payload).graphic, facts, source_order))
 
     @patch("neuroadapt.guide.extract_section")
     def test_rejects_a_well_formed_but_unknown_source_block(self, extract):

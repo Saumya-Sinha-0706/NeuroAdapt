@@ -246,7 +246,8 @@ def verify_guide(
         for fact in chunk.exact_items:
             exact.setdefault(fact.id, []).append(fact)
     represented = 0
-    for fact in guide.facts:
+    teaching_facts = [fact for fact in guide.facts if fact.kind != "visual_source"]
+    for fact in teaching_facts:
         texts = cited.get(fact.id, [])
         fact_segments = tuple(map(text_key, sentence_parts(fact.text)))
         if fact in exact.get(fact.id, []) or any(covers_fact(fact_segments, point) for point in texts):
@@ -367,7 +368,7 @@ def verify_guide(
     # A repeated sentence can produce the same flag for the same item.
     priority = {"fact_missing": 2, "fact_coverage_uncertain": 1}
     ordered = sorted({item.id: item for item in flags}.values(), key=lambda item: priority.get(item.check, 0))
-    return Review(version=VERSION, extracted_facts=len(guide.facts), represented_facts=represented,
+    return Review(version=VERSION, extracted_facts=len(teaching_facts), represented_facts=represented,
                   flags=ordered, **{field: counts[field] for field in (
                       "text_items_checked", "sentences_checked", "sentences_matched",
                       "numeric_segments_checked", "numeric_segments_matched",

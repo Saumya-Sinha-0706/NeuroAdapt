@@ -50,7 +50,7 @@ def create_schema(db):
             migration.upgrade()
 
 
-def seed(db, root):
+def seed(db, root, *, visuals=False):
     sources, crops, chapters = {}, {}, {}
     teacher_id = uuid4()
     teacher_other = uuid4()
@@ -78,11 +78,12 @@ def seed(db, root):
             row = {field: value for field, value in block.items() if field != "has_crop"}
             extracted.append(dict(row, id=UUID(block["id"]), document_id=chapter_id, crop_key=key))
         db.execute(insert(blocks), extracted)
-        metadata, rows = chapter_snapshot(chapter_id, db)
-        content["revision"] = input_revision(metadata, rows)
-        db.execute(insert(cache_table).values(
-            document_id=chapter_id, stage="guide", input_hash=content["revision"], result=content,
-        ))
+        if not visuals:
+            metadata, rows = chapter_snapshot(chapter_id, db)
+            content["revision"] = input_revision(metadata, rows)
+            db.execute(insert(cache_table).values(
+                document_id=chapter_id, stage="guide", input_hash=content["revision"], result=content,
+            ))
     return sources, crops, chapters
 
 
@@ -107,7 +108,7 @@ def http(origin, path, status=200, *, method="GET", body=None, token=None, png=F
         return json.loads(data) if data else None
 
 
-def checkpoint(origin, chapters):
+def checkpoint(origin, chapters, *, visuals=False):
     def login(username):
         return http(origin, "/teacher/session", 201, method="POST", body={
             "username": username, "password": PASSWORD,
@@ -130,7 +131,16 @@ def checkpoint(origin, chapters):
             http(origin, path + tail, 404, method="POST", body={"version": str(uuid4())}, token=other)
         http(origin, path + f"/blocks/{source_id}", 404, method="PATCH", body={"text": "Wrong teacher"}, token=other)
 
-        guide = http(origin, path + "/guide", token=owner)
+        if visuals:
+            if subject == "maths":
+                # The transcription was checked against the quadratic formula crop on PDF page 53.
+                formula = "e33ac395-3261-50d1-a128-347ae68c7c19"
+                http(origin, path + f"/blocks/{formula}", method="PATCH", token=owner, body={
+                    "text": r"x = \frac{-b \pm \sqrt{b^{2} - 4ac}}{2a}",
+                })
+            guide = http(origin, path + "/guide", method="POST", token=owner)
+        else:
+            guide = http(origin, path + "/guide", token=owner)
         assert http(origin, path + "/guide", method="POST", token=owner) == guide
         draft = http(origin, editor, token=owner)
         http(origin, editor + "/publish", 409, method="POST", body={"version": draft["version"]}, token=owner)
@@ -140,9 +150,26 @@ def checkpoint(origin, chapters):
             "version": draft["version"], "heading": "Checkpoint question?", "body": "Checkpoint answer.",
             "block_id": source_id,
         })
+        awaiting = None
+        if visuals:
+            generated = [item for item in draft["items"] if item.get("graphic")]
+            assert {item["graphic"]["kind"] for item in generated} == {
+                "biology": {"table"}, "history": {"timeline"}, "maths": {"flowchart", "formula"},
+            }[subject]
+            for item in generated:
+                assert item["kind"] == "visual" and item["body"] and not item["approved_version"]
+                assert set(item["block_ids"]) == {block for blocks in item["evidence"].values() for block in blocks}
+            awaiting = generated[0]
         for item in draft["items"]:
+            if awaiting and awaiting["id"] == item["id"]:
+                continue
             draft = http(origin, editor + f"/items/{item['id']}/approval", method="POST", token=owner,
                          body={"version": item["version"]})
+        if awaiting:
+            assert sum(item["approved_version"] is None for item in draft["items"]) == 1
+            http(origin, editor + "/publish", 409, method="POST", token=owner, body={"version": draft["version"]})
+            draft = http(origin, editor + f"/items/{awaiting['id']}/approval", method="POST", token=owner,
+                         body={"version": awaiting["version"]})
         flag = guide["review"]["flags"][0]
         http(origin, path + f"/guide/flags/{flag['id']}", method="PATCH", token=owner, body={
             "version": guide["review"]["version"], "revision": guide["revision"], "resolved": True,
@@ -158,6 +185,9 @@ def checkpoint(origin, chapters):
         assert not {"review", "revision", "object_key", "facts", "manifest"} & snapshot.keys()
         assert all("approved_version" not in item for item in snapshot["items"])
         assert set(snapshot["sources"]) == {id_ for item in snapshot["items"] for id_ in item["block_ids"]}
+        if awaiting:
+            item = next(entry for entry in snapshot["items"] if entry["id"] == awaiting["id"])
+            assert all(item[key] == awaiting[key] for key in ("body", "graphic", "evidence"))
         passage = f"/sources/{source_id}/passages/0"
         first_passage = http(origin, student + passage, png=True)
         uncited = next(block["id"] for block in chapter["blocks"] if block["id"] not in snapshot["sources"])
@@ -178,8 +208,19 @@ def checkpoint(origin, chapters):
         assert http(origin, editor + "/publications", token=owner)["reports"][0]["resolved_at"]
 
         draft = published["draft"]
+        if awaiting:
+            target = editor + f"/items/{awaiting['id']}"
+            draft = http(origin, target, method="PATCH", token=owner, body={
+                "version": awaiting["version"], "heading": awaiting["heading"], "body": awaiting["body"],
+                "show_graphic": False,
+            })
+            hidden = next(entry for entry in draft["items"] if entry["id"] == awaiting["id"])
+            assert not hidden["show_graphic"] and hidden["approved_version"] is None
+            http(origin, editor + "/publish", 409, method="POST", token=owner, body={"version": draft["version"]})
+            draft = http(origin, target + "/approval", method="POST", token=owner, body={"version": hidden["version"]})
         for kind in ("chunk", "visual", "question"):
-            item = next((item for item in draft["items"] if item["kind"] == kind), None)
+            item = next((item for item in draft["items"] if item["kind"] == kind
+                         and (kind != "visual" or item["visual"])), None)
             if item is None:
                 assert kind == "visual"
                 continue
@@ -205,6 +246,9 @@ def checkpoint(origin, chapters):
         newer = http(origin, editor + "/publish", 201, method="POST", token=owner, body={"version": draft["version"]})
         assert newer["version"] == 2 and http(origin, student) == snapshot
         newer_student = "/student/" + newer["link"]["token"]
+        if awaiting:
+            hidden = next(item for item in http(origin, newer_student)["items"] if item["id"] == awaiting["id"])
+            assert hidden["graphic"] is None and hidden["body"] == awaiting["body"]
         assert any(item["body"] == "Unpublished chunk edit" for item in http(origin, newer_student)["items"])
 
         http(origin, path + f"/blocks/{source_id}", method="PATCH", token=owner, body={"text": "New source correction."})
@@ -232,13 +276,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--serve", type=int, help="Serve the fixtures on this port for browser checks.")
+    parser.add_argument("--visuals", action="store_true", help="Regenerate all three guides and test visual approval.")
     args = parser.parse_args()
     with TemporaryDirectory() as temp, ExitStack() as stack:
         database = create_engine("sqlite:///" + str(Path(temp) / "checkpoint.db"))
         stack.callback(database.dispose)
         with database.begin() as db:
             create_schema(db)
-            sources, crops, chapters = seed(db, args.root)
+            sources, crops, chapters = seed(db, args.root, visuals=args.visuals)
 
         def source_bytes(key, etag):
             assert etag == "checkpoint"
@@ -275,7 +320,7 @@ def main():
                     if not thread.is_alive() or monotonic() >= deadline:
                         raise RuntimeError("Checkpoint server failed to start.")
                     sleep(.05)
-                checkpoint(f"http://127.0.0.1:{listener.getsockname()[1]}", chapters)
+                checkpoint(f"http://127.0.0.1:{listener.getsockname()[1]}", chapters, visuals=args.visuals)
             finally:
                 server.should_exit = True
                 thread.join(timeout=10)

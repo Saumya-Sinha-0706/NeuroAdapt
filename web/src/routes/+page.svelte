@@ -466,6 +466,9 @@
                         {/if}
                         {#if editing}
                           <label>Corrected text<textarea bind:value={draft} rows="7" maxlength="50000"></textarea></label>
+                          {#if item.type === 'formula'}
+                            <p class="muted">Check the formula against the PDF. Use LaTeX for fractions, roots, and powers to preview it in the next guide draft.</p>
+                          {/if}
                           <div class="edit-actions">
                             <button class="primary" disabled={saving} onclick={() => detail && saveCorrection(detail.id, item, draft)}>Save correction</button>
                             <button disabled={saving} onclick={() => { editing = false; editError = ''; }}>Cancel</button>

@@ -101,6 +101,20 @@ Use **Read this section aloud** to hear the section, including approved image de
 
 **Step 5 checkpoint complete.** Biology, history, and maths passed keyboard-only study sessions, emulated touch navigation, preference reload, and reflow at 400% Chrome zoom. The Android study session confirmed that all five settings survived a reload. TalkBack announced the Key terms heading, the revealed practice answer, and the read-aloud pause status.
 
+## Content-driven visuals
+
+New drafts can turn explicit **How To** steps into flowcharts, dated chronology entries into timelines, and comparable columns in source tables into semantic HTML tables. The editor shows each generated visual with its supporting passages. Review its labels and sequence, edit the text description if needed, and approve it like any other guide item. Clear **Show graphic to students** to publish the description alone. The reader also uses the description if a diagram or formula fails to validate or render.
+
+To typeset an equation, open its source block, compare it with the PDF, and save a LaTeX transcription using **Correct text**. Generate the draft again and review the KaTeX preview. The original crop remains available for comparison.
+
+Run the Step 6 approval checkpoint with the three saved corpus exports.
+
+```powershell
+$env:PYTHONPATH = 'api'
+python api/tests/check_publishing.py private/generation-check --visuals
+python -m unittest discover -s api/tests
+```
+
 ## Git and CI
 
 The GitHub Actions workflow builds the stack and checks the frontend, API, migration, bucket, and worker when a branch is pushed or a pull request is opened.

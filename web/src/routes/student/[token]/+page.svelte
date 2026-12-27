@@ -1,4 +1,5 @@
 <script lang="ts">
+  import GuideVisual from '../../GuideVisual.svelte';
   import { onMount, tick } from 'svelte';
   import type { PublishedItem } from '../../../lib/publishing';
   import {
@@ -191,7 +192,10 @@
 {/snippet}
 
 {#snippet itemContent(item: PublishedItem)}
-  {#if item.visual}
+  {#if item.evidence}
+    <GuideVisual graphic={item.graphic} evidence={item.evidence} sources={item.block_ids}
+      heading={item.heading} description={item.body} />
+  {:else if item.visual}
     <figure>
       <img src={base + '/sources/' + item.visual + '/crop'} alt={item.heading} loading="lazy" />
       <figcaption>
