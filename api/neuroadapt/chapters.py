@@ -9,6 +9,7 @@ from sqlalchemy import JSON, DateTime, Integer, String, Uuid, column, func, sele
 from sqlalchemy.dialects.postgresql import insert
 
 from neuroadapt.db import engine
+from neuroadapt.metrics import metric
 from neuroadapt.worker import job_queue
 
 logger = logging.getLogger(__name__)
@@ -49,7 +50,9 @@ def fail_attempt(chapter_id: UUID, attempt: int, message: str, *, status: str | 
     if status:
         statement = statement.where(documents.c.status == status)
     with engine().begin() as db:
-        db.execute(statement.values(status="failed", error=message, updated_at=func.now()))
+        changed = db.execute(statement.values(status="failed", error=message, updated_at=func.now())).rowcount
+    if changed:
+        metric("FailedJobs", chapter_id=str(chapter_id), attempt=attempt)
 
 
 def enqueue(chapter_id: UUID, attempt: int):

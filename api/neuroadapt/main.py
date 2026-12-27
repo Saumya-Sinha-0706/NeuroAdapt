@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from neuroadapt.chapters import blocks, chapter_fields, documents, reconcile_attempt, register_chapter, retry_chapter
 from neuroadapt.db import engine
 from neuroadapt.guide_api import router as guide_router
+from neuroadapt.metrics import metric
 from neuroadapt.pdf import MAX_PDF_BYTES, InvalidPDF, open_pdf, page_image, png_bytes
 from neuroadapt.publishing import router as publishing_router
 from neuroadapt.publishing_tables import drafts
@@ -27,7 +28,13 @@ app.include_router(publishing_router)
 
 @app.middleware("http")
 async def private_responses(request: Request, call_next):
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        metric("ApiErrors")
+        raise
+    if response.status_code >= 500:
+        metric("ApiErrors")
     if request.url.path != "/health":
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"

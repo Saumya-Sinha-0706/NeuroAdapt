@@ -16,6 +16,7 @@ from pydantic import Field, StringConstraints, model_validator
 from neuroadapt.guide import InvalidGuide, digest
 from neuroadapt.guide_extract import clean, sentences, usable_sentence
 from neuroadapt.guide_schema import Schema
+from neuroadapt.metrics import metric, model_usage
 from neuroadapt.pdf import open_pdf
 
 BLANK = "____"
@@ -229,14 +230,18 @@ def model_review(batch, model, url):
     }).encode(), headers={"Content-Type": "application/json"})
     if token := environ.get("PRACTICE_REVIEW_TOKEN"):
         request.add_unredirected_header("Authorization", f"Bearer {token}")
+    metric("ModelRequests", operation="practice")
     try:
         with urlopen(request, timeout=35) as response:
             result = json.loads(response.read(128 * 1024))
+        if isinstance(result, dict):
+            model_usage("practice", result)
         answers = BlindAnswers.model_validate_json(result["choices"][0]["message"]["content"]).answers
         if sorted(answer.id for answer in answers) != sorted(item["id"] for item in batch):
             raise ValueError("The review did not cover every question.")
         return [answer.model_dump() for answer in answers]
     except (URLError, TimeoutError, KeyError, IndexError, TypeError, ValueError) as exc:
+        metric("ModelErrors", operation="practice")
         raise InvalidGuide("The practice review model did not return a complete review. Retry generation.") from exc
 
 

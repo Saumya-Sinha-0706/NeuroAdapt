@@ -138,6 +138,10 @@ See the [Step 8 checkpoint](api/tests/experience_checkpoint.md) for the three-ch
 
 ## Git and CI
 
-The GitHub Actions workflow builds the stack and checks the frontend, API, migration, bucket, and worker when a branch is pushed or a pull request is opened.
+On pushes and pull requests, CI checks patch whitespace, Svelte and TypeScript, and the API unit tests. It builds the production images, applies the migrations to PostgreSQL, and uploads an original PDF fixture through the Compose stack. The fixture uses real Redis, private object storage, and Docling, with local guide and practice model responses.
 
 Before connecting a GitHub remote, inspect its branches and history. If it has commits, use that history as the base for the scaffold. If it is empty, the approved scaffold commit can be the first push. Ask for approval before each commit and push.
+
+## Staging and production
+
+Follow the [release runbook](deploy/README.md) to provision the AWS environments, measure the sample chapters in staging, verify the hosted workflow, and promote the tested image digests manually. The runbook also covers monitoring, application rollback, and point-in-time database recovery.

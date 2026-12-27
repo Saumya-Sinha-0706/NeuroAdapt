@@ -1,0 +1,121 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Deployment environment
+        type: choice
+        options: [staging, production]
+        required: true
+      staging_run:
+        description: Successful staging Release run ID required for production
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+
+concurrency:
+  group: neuroadapt-release-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: ${{ inputs.target }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+      SITE_ORIGIN: ${{ vars.SITE_ORIGIN }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify release inputs
+        id: revision
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_RUN: ${{ inputs.staging_run }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET" == staging ]]; then
+            sha="$GITHUB_SHA"
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yaml/runs?head_sha=$sha&event=push&status=success" \
+              --jq '.workflow_runs | length' | grep -Eq '^[1-9][0-9]*$'
+          else
+            [[ "$STAGING_RUN" =~ ^[0-9]+$ ]]
+            workflow_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yaml" --jq .id)
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$STAGING_RUN" |
+              jq -er --argjson id "$workflow_id" '
+                select(.workflow_id == $id and .head_branch == "main" and
+                       .event == "workflow_dispatch" and .conclusion == "success") | .head_sha')
+            gh run download "$STAGING_RUN" --repo "$GITHUB_REPOSITORY" --name staged-images --dir .
+          fi
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Locate ECR registry
+        id: registry
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          echo "url=$account.dkr.ecr.$AWS_REGION.amazonaws.com" >> "$GITHUB_OUTPUT"
+      - name: Build and push the staging images
+        if: inputs.target == 'staging'
+        env:
+          SHA: ${{ steps.revision.outputs.sha }}
+          REGISTRY: ${{ steps.registry.outputs.url }}
+        run: |
+          set -euo pipefail
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          jq -n --arg sha "$SHA" '{revision: $sha, images: {}}' > images.json
+          for service in web api worker; do
+            repository="neuroadapt/$service"
+            tag="$REGISTRY/$repository:$SHA"
+            digest=$(aws ecr describe-images --repository-name "$repository" --image-ids "imageTag=$SHA" \
+              --query 'imageDetails[0].imageDigest' --output text 2> ecr-lookup-error) || {
+              grep -q 'ImageNotFoundException' ecr-lookup-error || { cat ecr-lookup-error >&2; exit 1; }
+              case "$service" in
+                web) docker build --platform linux/amd64 -t "$tag" web ;;
+                api) docker build --platform linux/amd64 --target backend -t "$tag" api ;;
+                worker) docker build --platform linux/amd64 --target worker -t "$tag" api ;;
+              esac
+              docker push "$tag"
+              digest=$(aws ecr describe-images --repository-name "$repository" --image-ids "imageTag=$SHA" \
+                --query 'imageDetails[0].imageDigest' --output text)
+            }
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            jq --arg service "$service" --arg image "$REGISTRY/$repository@$digest" \
+              '.images[$service] = $image' images.json > images.next.json
+            mv images.next.json images.json
+          done
+      - name: Migrate and deploy the selected images
+        env:
+          REVISION: ${{ steps.revision.outputs.sha }}
+          REGISTRY: ${{ steps.registry.outputs.url }}
+        run: |
+          python deploy/ecs_release.py --cluster "$ECS_CLUSTER" --registry "$REGISTRY" \
+            --revision "$REVISION" --manifest images.json
+      - name: Check the HTTPS frontend and API
+        run: |
+          set -o pipefail
+          [[ "$SITE_ORIGIN" == https://* ]]
+          curl --fail --silent --show-error --retry 4 --retry-all-errors --max-time 15 "$SITE_ORIGIN/" \
+            | grep -F 'API connected' > /dev/null
+      - uses: actions/upload-artifact@v4
+        if: inputs.target == 'staging' && success()
+        with:
+          name: staged-images
+          path: images.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: previous-task-definitions
+          path: previous-tasks.json
+          if-no-files-found: ignore

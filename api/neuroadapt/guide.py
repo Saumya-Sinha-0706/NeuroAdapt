@@ -11,6 +11,7 @@ from neuroadapt.guide_schema import (
     Chunk, CitedText, Definition, Extraction, Overview, SectionPlan, StudyGuide, TeachingChunk, WrittenChunk,
 )
 from neuroadapt.guide_visuals import section_visuals
+from neuroadapt.metrics import metric, model_usage
 
 VERSION = "guide-5"
 EXACT = {"figure", "formula", "quotation"}
@@ -192,11 +193,15 @@ def write_chunk(plan, facts):
     request = Request(url, data=json.dumps(payload).encode(), headers=headers)
     if token := environ.get("GUIDE_MODEL_TOKEN"):
         request.add_unredirected_header("Authorization", f"Bearer {token}")
+    metric("ModelRequests", operation="guide")
     try:
         with urlopen(request, timeout=35) as response:
             result = json.loads(response.read(256 * 1024))
+        if isinstance(result, dict):
+            model_usage("guide", result)
         written = WrittenChunk.model_validate_json(result["choices"][0]["message"]["content"])
     except (URLError, TimeoutError, KeyError, IndexError, TypeError, ValueError) as exc:
+        metric("ModelErrors", operation="guide")
         raise InvalidGuide("The guide model did not return a valid teaching chunk. Retry generation.") from exc
     require_subset((fact_id for point in written.points for fact_id in point.fact_ids), {fact.id for fact in rewrite})
     dates = {fact.id for fact in facts if fact.kind == "date"}

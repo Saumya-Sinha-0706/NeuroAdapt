@@ -5,6 +5,8 @@ from itertools import groupby
 from logging import getLogger
 from os import environ
 import re
+import sys
+from time import monotonic
 from unicodedata import normalize
 from uuid import UUID, uuid5
 
@@ -17,6 +19,7 @@ from sqlalchemy import delete, func, insert
 
 from neuroadapt.chapters import blocks, chapter_attempt, documents, fail_attempt
 from neuroadapt.db import engine
+from neuroadapt.metrics import metric
 from neuroadapt.pdf import InvalidPDF, inspect_pdf, open_pdf, page_image, png_bytes
 from neuroadapt.storage import put_object, source_bytes
 
@@ -240,6 +243,7 @@ def convert_pdf(source: bytes, chapter_id: UUID):
 
 def parse_chapter(chapter: str, attempt: int):
     chapter_id = UUID(chapter)
+    started = monotonic()
     current = chapter_attempt(chapter_id, attempt)
     with engine().begin() as db:
         record = db.execute(current.where(documents.c.status == "queued").values(
@@ -249,6 +253,7 @@ def parse_chapter(chapter: str, attempt: int):
         return
 
     try:
+        details = {"chapter_id": chapter, "attempt": attempt}
         source, etag = source_bytes(record.object_key, record.source_etag)
         page_count = inspect_pdf(source)
         extracted = convert_pdf(source, chapter_id)
@@ -265,6 +270,12 @@ def parse_chapter(chapter: str, attempt: int):
             if claimed:
                 db.execute(delete(blocks).where(blocks.c.document_id == chapter_id))
                 db.execute(insert(blocks), extracted)
+        if claimed:
+            metric("ProcessingTime", round(monotonic() - started, 2), "Seconds", pages=page_count, **details)
+            if sys.platform == "linux":
+                from resource import RUSAGE_SELF, getrusage
+
+                metric("WorkerPeakMemory", getrusage(RUSAGE_SELF).ru_maxrss / 1024, "Megabytes", **details)
     except InvalidPDF as exc:
         fail_attempt(chapter_id, attempt, str(exc))
     except Exception:
